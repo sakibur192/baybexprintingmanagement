@@ -55,7 +55,7 @@ Logo & brand colour · business details · invoice/challan titles and footer not
 - This README — install, deploy (Coolify / VPS), backup & restore.
 
 ## Tests
-`node tests/acceptance-test.js` (134 checks) and `node tests/press-test.js` (94 checks) against a running server; `node tests/sections-test.js` (21 checks) after seeding the demo business. `node tests/cleardata-test.js` (25 checks) covers the super-admin Clear data / snapshot / restore flow (it restores the demo data at the end).
+`node tests/acceptance-test.js` (134 checks) and `node tests/press-test.js` (94 checks) against a running server; `node tests/sections-test.js` (21 checks) after seeding the demo business. `node tests/vat-test.js` (25 checks) covers VAT. `node tests/cleardata-test.js` (25 checks) covers the super-admin Clear data / snapshot / restore flow (it restores the demo data at the end).
 
 **Super admin → Business → Clear data…** wipes a tenant's daily records, does an accounts-only fresh start (records + customers + suppliers, keeping plates/media/items/machines), or a full fresh start while keeping business details, users, roles, settings and subscription. A gzip safety snapshot is stored in `public.platform_snapshots` first (last 5 per business) and can be downloaded or restored from the business page.
 `node tests/acceptance-test.js` (server running) — 98 checks: spec v1.0–1.3 acceptance tests + SaaS isolation, trial lock, payment approval, suspension, impersonation, Android release upload/version check/forced update/download, brochure upload & download, discounts & coupons.
@@ -131,3 +131,14 @@ Every entry form has a date (and time for payments/steps). Anyone may back-date 
   - It also asks for portrait or landscape and the margin.
   - The page prints, or saves as a PDF, at exactly that size. Receipt rolls get a narrow layout with the page length fitted to the content.
   - The last choice is remembered.
+
+
+## VAT (মূসক)
+
+Settings → VAT, off by default. The arithmetic lives in `public/js/vatcalc.js`, which both the server (saved figures) and the browser (live preview) load, so they always agree.
+
+- **Methods:** price includes VAT (price ÷ (100+rate) × rate), VAT on top, fixed taka per unit, a custom formula (price, rate, qty, sd; + − × ÷ ( ) min max round; safely parsed, never `eval`), and turnover tax (report only).
+- **Options:** supplementary duty, product-wise or invoice-total basis, and rounding.
+- **Scope:** sections can be switched on or off and can override the method, rate or formula. Product rates live in `ctp_products.vat_rate`, `pvc_media.vat_rate` and `settings.vat.product_rates` (press, by product or product type).
+- **Stored figures:** each invoice keeps `vat_method`, `vat_adds`, `net_total`, `vat_amount`, `sd_amount` and `vat_info`; each line keeps `vat_rate`, `net_pre`, `net_amount`, `vat_amount` and `sd_amount`. Old invoices are never recalculated.
+- **Report:** the VAT register is at `/api/section-report/vat`.

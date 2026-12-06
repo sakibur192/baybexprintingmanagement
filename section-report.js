@@ -133,6 +133,37 @@ module.exports = function installSectionReport(h) {
       };
     },
 
+    /* VAT register: every confirmed / final invoice with its taxable value, SD and VAT, by section and by rate */
+    async vat(from, to) {
+      const v = await h.loadVat(), V = h.VATX;
+      const rows = await q(`SELECT * FROM (
+          SELECT 'CTP' section, 'ctp' sec, i.id, i.date, i.inv_no, c.name customer, COALESCE(i.net_total, i.grand_total) net, COALESCE(i.sd_amount,0) sd, COALESCE(i.vat_amount,0) vat, i.grand_total total, i.vat_method, i.vat_info
+            FROM ctp_invoices i JOIN customers c ON c.id=i.customer_id WHERE i.status='confirmed' AND i.date BETWEEN $1 AND $2
+          UNION ALL SELECT 'PVC', 'pvc', i.id, i.date, i.inv_no, c.name, COALESCE(i.net_total, i.grand_total), COALESCE(i.sd_amount,0), COALESCE(i.vat_amount,0), i.grand_total, i.vat_method, i.vat_info
+            FROM pvc_invoices i JOIN customers c ON c.id=i.customer_id WHERE i.status='confirmed' AND i.date BETWEEN $1 AND $2
+          UNION ALL SELECT 'Press', 'press', i.id, i.date, i.inv_no, c.name, COALESCE(i.net_total, i.grand_total - COALESCE(i.vat_amount,0)), COALESCE(i.sd_amount,0), COALESCE(i.vat_amount,0), i.grand_total, i.vat_method, i.vat_info
+            FROM press_invoices i JOIN customers c ON c.id=i.customer_id WHERE i.status='final' AND i.date BETWEEN $1 AND $2) x ORDER BY date, section, inv_no`, [from, to]);
+      rows.forEach(r => { r.net = +r.net; r.sd = +r.sd; r.vat = +r.vat; r.total = +r.total; r.rate = r.vat_info?.by_rate?.map(b => b.rate + '%').join(' + ') || (r.vat ? '' : '—'); });
+      const bySec = V.SECS.map(k => { const rs = rows.filter(r => r.sec === k), c = V.forSection(v, k);
+        return { section: { ctp: 'CTP', pvc: 'PVC', press: 'Printing Press' }[k], method: c ? V.METHODS[c.method].label.replace(/ \(.*/, '') : 'VAT off', invoices: rs.length, net: sum(rs, 'net'), sd: sum(rs, 'sd'), vat: sum(rs, 'vat'), total: sum(rs, 'total') }; });
+      const rates = {};
+      rows.filter(r => !r.vat_info?.by_rate?.length).forEach(r => { rates.none = rates.none || { rate: 'No VAT', net: 0, sd: 0, vat: 0 }; rates.none.net += r.net; });
+      rows.forEach(r => (r.vat_info?.by_rate || []).forEach(b => { const k = String(b.rate); rates[k] = rates[k] || { rate: b.rate + '%', net: 0, sd: 0, vat: 0 }; rates[k].net += +b.net; rates[k].sd += +b.sd || 0; rates[k].vat += +b.vat; }));
+      const rateRows = Object.values(rates).map(x => ({ ...x, net: Math.round(x.net * 100) / 100, sd: Math.round(x.sd * 100) / 100, vat: Math.round(x.vat * 100) / 100 }));
+      const turnSecs = V.SECS.filter(k => V.forSection(v, k)?.method === 'turnover'), turnSales = sum(rows.filter(r => turnSecs.includes(r.sec)), 'total');
+      const turnover = Math.round(turnSales * (+v.turnover_rate || 0)) / 100;
+      return {
+        summary: [['Sales incl. VAT', sum(rows, 'total'), 'money'], ['Taxable value', sum(rows, 'net'), 'money'], ['VAT collected', sum(rows, 'vat'), 'money'],
+          ...(sum(rows, 'sd') ? [['Supplementary duty', sum(rows, 'sd'), 'money']] : []), ...(turnSecs.length ? [[`Turnover tax ${+v.turnover_rate}%`, turnover, 'money']] : []),
+          ['Invoices', rows.length], ['VAT + SD payable', Math.round((sum(rows, 'vat') + sum(rows, 'sd') + turnover) * 100) / 100, 'money']],
+        tables: [
+          { title: 'By section', columns: [T('section', 'Section'), T('method', 'How VAT is worked out'), N('invoices', 'Invoices'), M('net', 'Taxable value'), M('sd', 'SD'), M('vat', 'VAT'), M('total', 'Total')], rows: bySec },
+          { title: 'By VAT rate', columns: [T('rate', 'Rate'), M('net', 'Taxable value'), M('sd', 'SD'), M('vat', 'VAT')], rows: rateRows },
+          { title: 'Sales register (VAT)', columns: [T('date', 'Date'), T('inv_no', 'Invoice'), T('section', 'Section'), T('customer', 'Customer'), T('rate', 'Rate'), M('net', 'Taxable value'), M('sd', 'SD'), M('vat', 'VAT'), M('total', 'Total')], rows },
+        ],
+      };
+    },
+
     async internal(from, to) {
       const stock = await q(`SELECT i.name item, i.unit,
           COALESCE(SUM(m.qty) FILTER (WHERE m.date < $1),0)::float opening,
@@ -172,10 +203,10 @@ module.exports = function installSectionReport(h) {
       };
     },
   };
-  const TITLES = { press: 'Printing Press', pvc: 'PVC / Media', ctp: 'CTP', internal: 'Internal Inventory', accounts: 'Accounts (all sections)' };
+  const TITLES = { vat: 'VAT (মূসক)', press: 'Printing Press', pvc: 'PVC / Media', ctp: 'CTP', internal: 'Internal Inventory', accounts: 'Accounts (all sections)' };
   /* who may see which section: the same people who work in it (or anyone with Reports) */
   /* these reports show money (sales, collection, expenses) → only roles with the Reports permission; the section itself must be one the user works in */
-  const PERM = { press: ['press.view', 'press.orders', 'press.store', 'press.invoice'], pvc: ['pvc.view', 'pvc.invoice', 'pvc.print'], ctp: ['ctp.view', 'ctp.invoice'], internal: ['internal'], accounts: ['accounts.view', 'payments'] };
+  const PERM = { vat: ['reports'], press: ['press.view', 'press.orders', 'press.store', 'press.invoice'], pvc: ['pvc.view', 'pvc.invoice', 'pvc.print'], ctp: ['ctp.view', 'ctp.invoice'], internal: ['internal'], accounts: ['accounts.view', 'payments'] };
 
   app.get('/api/section-report/:sec', wrap(async (req, res, next) => {
     const sec = req.params.sec;

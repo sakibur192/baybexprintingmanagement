@@ -1,0 +1,58 @@
+/* VAT: settings, product-wise rates, inclusive / on-top / custom formula / per-section, press invoice, VAT report. Restores VAT to OFF at the end. */
+const B=process.env.BASE||'http://localhost:3000', BIZ=process.env.BIZ||'sks-demo'; let jar='';
+async function c(m,u,b){const h={'Content-Type':'application/json',Cookie:jar};if(m!=='GET')h['X-Idempotency-Key']=Math.random()+'';const r=await fetch(B+u,{method:m,headers:h,body:b?JSON.stringify(b):undefined});for(const s of r.headers.getSetCookie())jar=s.split(';')[0];const t=await r.text();try{return {s:r.status,d:JSON.parse(t)}}catch{return {s:r.status,d:t}}}
+let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ ':'✗ ')+n+(x?'':' '+info))};
+const near=(a,b)=>Math.abs(+a-+b)<0.011;
+(async()=>{
+ await c('POST','/api/login',{business:BIZ,username:'admin',password:'admin123'});
+ let m=(await c('GET','/api/meta')).d; const base=m.settings.vat, today=m.today;
+ ok('VAT is off by default', base.enabled===false);
+ const cid=((await c('GET','/api/customers')).d.rows||(await c('GET','/api/customers')).d)[0].id;
+ const P0=m.products[0].id, P1=m.products[1].id;
+ let r=await c('POST','/api/ctp/invoices',{customer_id:cid,date:today,items:[{product_id:P0,qty:1,rate:100}]});
+ ok('VAT off: invoice unchanged', r.d.grand_total===100 && !r.d.vat_method && +r.d.vat_amount===0);
+ const set=async (v,pv)=>c('PUT','/api/settings',{settings:{vat:{...base,...v}},product_vat:pv});
+ ok('Bad formula refused', (await set({enabled:true,method:'custom',formula:'price ** 2'})).s===400);
+ ok('Rate over 100 refused', (await set({enabled:true,rate:150})).s===400);
+ ok('Save: price includes VAT 15%, plate 2 at 5%', (await set({enabled:true,method:'inclusive',rate:15},{ctp:{[P1]:5}})).s===200);
+ r=await c('POST','/api/ctp/invoices',{customer_id:cid,date:today,items:[{product_id:P0,qty:1,rate:100},{product_id:P1,qty:2,rate:100}]});
+ ok('৳100 incl. 15% → VAT 13.04, price 86.96 (the ÷115×15 rule)', near(r.d.items[0].vat_amount,13.04) && near(r.d.items[0].net_pre,86.96), JSON.stringify(r.d.items[0]));
+ ok('Product-wise: plate 2 at 5% → VAT 9.52', near(r.d.items[1].vat_amount,9.52) && +r.d.items[1].vat_rate===5);
+ ok('Total stays 300, VAT 22.56', r.d.grand_total===300 && near(r.d.vat_amount,22.56) && near(r.d.net_total,277.44));
+ const draft=r.d.id;
+ ok('Save: VAT added on top 15%', (await set({enabled:true,method:'exclusive',rate:15},{ctp:{[P1]:''}})).s===200);
+ r=await c('POST',`/api/ctp/invoices/${draft}/confirm`,{paid_amount:0});
+ ok('Draft confirmed with today\'s rules (on top): 300 + 45 = 345', r.s===200 && r.d.grand_total===345 && near(r.d.vat_amount,45), JSON.stringify(r.d).slice(0,200));
+ const cust=(await c('GET',`/api/customers/${cid}`)).d;
+ r=await c('POST','/api/pvc/invoices',{customer_id:cid,date:today,discount:10,items:[{kind:'piece',description:'ID card',qty:2,rate:50}],confirm:true,paid_amount:20});
+ ok('PVC on top with discount: (100−10)=90 + 13.50 = 103.50', r.s===200 && r.d.grand_total===103.5 && near(r.d.vat_amount,13.5) && r.d.paid===20 && near(r.d.due,83.5), JSON.stringify(r.d).slice(0,200));
+ ok('Custom formula per section (PVC: price / 110 * 10)', (await set({enabled:true,method:'inclusive',rate:15,sections:{ctp:{on:false},pvc:{on:true,method:'custom',formula:'price / 110 * 10'},press:{on:true,rate:5}}})).s===200);
+ r=await c('POST','/api/pvc/invoices',{customer_id:cid,date:today,items:[{kind:'piece',description:'ID card',qty:1,rate:110}]});
+ ok('Custom: ৳110 → VAT 10, total 110', near(r.d.vat_amount,10) && r.d.grand_total===110, JSON.stringify([r.d.vat_amount,r.d.grand_total]));
+ r=await c('POST','/api/ctp/invoices',{customer_id:cid,date:today,items:[{product_id:P0,qty:1,rate:100}]});
+ ok('Section switched off: CTP has no VAT', !r.d.vat_method && +r.d.vat_amount===0 && r.d.grand_total===100);
+ ok('Taka rounding + SD 10% on top', (await set({enabled:true,method:'exclusive',rate:15,sd_rate:10,rounding:'taka',sections:{ctp:{on:true},pvc:{on:true},press:{on:true}}})).s===200);
+ r=await c('POST','/api/ctp/invoices',{customer_id:cid,date:today,items:[{product_id:P0,qty:1,rate:99}]});
+ ok('SD 9.90→10, VAT on (99+9.9)=16.34→16, total 125', +r.d.sd_amount===10 && +r.d.vat_amount===16 && r.d.grand_total===125, JSON.stringify([r.d.sd_amount,r.d.vat_amount,r.d.grand_total]));
+ // press: product-wise rate by product type
+ ok('Press: Business card 5%, others 15% included', (await set({enabled:true,method:'inclusive',rate:15,sd_rate:0,rounding:'paisa',product_rates:{'Business Card':5}})).s===200);
+ const ord=await c('POST','/api/press/orders',{date:today,customer_id:cid,order_type:'Full Production',deadline:today,items:[{product:'Business Card',template:'Business / Invitation Card',qty:100,unit_price:2.1,design_required:false},{product:'Leaflet',qty:100,unit_price:1.15,design_required:false}]});
+ const O=ord.d; ok('Press order', ord.s===200, JSON.stringify(ord.d).slice(0,200));
+ const ch=await c('POST','/api/press/challans',{order_id:O.id,date:today,items:O.items.map(i=>({item_id:i.id,qty:100}))});
+ ok('Delivered', ch.s===200, JSON.stringify(ch.d).slice(0,200));
+ r=await c('POST','/api/press/invoices',{order_id:O.id,date:today});
+ const it=r.d.items||[];
+ ok('Press invoice: card ৳210 → VAT 10 @5%, leaflet ৳115 → VAT 15 @15%, total 325', r.s===200 && r.d.grand_total==325 && near(r.d.vat_amount,25) && it.some(i=>near(i.vat_amount,10)&&+i.vat_rate===5) && it.some(i=>near(i.vat_amount,15)), JSON.stringify(r.d).slice(0,300));
+ const rep=await c('GET',`/api/section-report/vat?from=${today}&to=${today}`);
+ const S=Object.fromEntries(rep.d.summary||[]);
+ ok('VAT report: by section, by rate, register', rep.s===200 && rep.d.tables.length===3 && rep.d.tables[1].rows.length>=2 && S['VAT collected']>0, JSON.stringify(rep.d.summary));
+ ok('Turnover tax shows only in the report', (await set({enabled:true,method:'turnover',turnover_rate:4})).s===200);
+ r=await c('POST','/api/ctp/invoices',{customer_id:cid,date:today,items:[{product_id:P0,qty:1,rate:100}],confirm:true,paid_amount:0});
+ const rep2=(await c('GET',`/api/section-report/vat?from=${today}&to=${today}`)).d;
+ ok('Turnover: invoice untouched, report has turnover tax', r.d.grand_total===100 && !+r.d.vat_amount && rep2.summary.some(s=>/Turnover/.test(s[0])&&s[1]>0));
+ m=(await c('GET','/api/meta')).d; ok('Settings come back as saved', m.settings.vat.method==='turnover' && m.settings.vat.enabled);
+ await c('PUT','/api/settings',{settings:{vat:{...base,enabled:false}},product_vat:{ctp:{[P1]:''}}});
+ r=await c('POST','/api/ctp/invoices',{customer_id:cid,date:today,items:[{product_id:P0,qty:1,rate:100}]});
+ ok('Switched off again: no VAT', r.d.grand_total===100 && !r.d.vat_method);
+ console.log(pass+' passed, '+fail+' failed');
+})();

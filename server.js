@@ -182,6 +182,30 @@ ALTER TABLE pvc_invoice_items ADD COLUMN IF NOT EXISTS kind TEXT DEFAULT 'sqft';
 ALTER TABLE pvc_invoice_items ALTER COLUMN media_id DROP NOT NULL;
 ALTER TABLE ctp_products ADD COLUMN IF NOT EXISTS deleted BOOLEAN DEFAULT false;
 ALTER TABLE pvc_media ADD COLUMN IF NOT EXISTS deleted BOOLEAN DEFAULT false;
+ALTER TABLE ctp_products ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(6,2);
+ALTER TABLE pvc_media ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(6,2);
+ALTER TABLE ctp_invoices ADD COLUMN IF NOT EXISTS vat_method TEXT;
+ALTER TABLE ctp_invoices ADD COLUMN IF NOT EXISTS vat_adds BOOLEAN DEFAULT false;
+ALTER TABLE ctp_invoices ADD COLUMN IF NOT EXISTS net_total NUMERIC(14,2);
+ALTER TABLE ctp_invoices ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE ctp_invoices ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE ctp_invoices ADD COLUMN IF NOT EXISTS vat_info JSONB;
+ALTER TABLE ctp_invoice_items ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(6,2);
+ALTER TABLE ctp_invoice_items ADD COLUMN IF NOT EXISTS net_pre NUMERIC(14,2);
+ALTER TABLE ctp_invoice_items ADD COLUMN IF NOT EXISTS net_amount NUMERIC(14,2);
+ALTER TABLE ctp_invoice_items ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE ctp_invoice_items ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE pvc_invoices ADD COLUMN IF NOT EXISTS vat_method TEXT;
+ALTER TABLE pvc_invoices ADD COLUMN IF NOT EXISTS vat_adds BOOLEAN DEFAULT false;
+ALTER TABLE pvc_invoices ADD COLUMN IF NOT EXISTS net_total NUMERIC(14,2);
+ALTER TABLE pvc_invoices ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE pvc_invoices ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE pvc_invoices ADD COLUMN IF NOT EXISTS vat_info JSONB;
+ALTER TABLE pvc_invoice_items ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(6,2);
+ALTER TABLE pvc_invoice_items ADD COLUMN IF NOT EXISTS net_pre NUMERIC(14,2);
+ALTER TABLE pvc_invoice_items ADD COLUMN IF NOT EXISTS net_amount NUMERIC(14,2);
+ALTER TABLE pvc_invoice_items ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE pvc_invoice_items ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS nickname TEXT;
 ALTER TABLE pvc_ink_stock ADD COLUMN IF NOT EXISTS type TEXT DEFAULT 'in';
 ALTER TABLE pvc_ink_stock ALTER COLUMN liters TYPE NUMERIC(12,3);
@@ -687,7 +711,7 @@ app.get('/api/meta', wrap(async (req, res) => {
     q(`SELECT id, full_name, username FROM users ORDER BY full_name`),
   ]);
   res.json({
-    products, media, roles, users, settings: Object.fromEntries(settings.map(s => [s.key, s.value])), today: today(),
+    products, media, roles, users, settings: { ...Object.fromEntries(settings.map(s => [s.key, s.value])), vat: await loadVat() }, today: today(),
     perms: PERMS, ...(await lists()),
   });
 }));
@@ -1564,6 +1588,56 @@ app.get('/api/:div/invoices/:id', wrap(async (req, res) => {
   res.json(await getInvoice(pool, div, +req.params.id));
 }));
 
+/* ---------- VAT (Settings → VAT). Off by default; when off every invoice works exactly as before ---------- */
+const VATX = require('./public/js/vatcalc.js');
+/** VAT settings as used everywhere. Businesses that only had "VAT % on final invoice" in Press Settings keep it (VAT on top, press only). */
+async function loadVat() {
+  const v = (await q1(`SELECT value FROM settings WHERE key='vat'`))?.value;
+  if (v) return VATX.normalize(v);
+  const pv = +((await q1(`SELECT value FROM settings WHERE key='press'`))?.value?.vat_pct) || 0;
+  return VATX.normalize(pv > 0 ? { enabled: true, method: 'exclusive', rate: pv, sections: { ctp: { on: false }, pvc: { on: false }, press: { on: true } }, display: { line_price: 'gross' } } : {});
+}
+const vatFor = async sec => VATX.forSection(await loadVat(), sec);
+/** works out VAT for built lines (each may carry _vr = the product's own rate) and writes the result onto them */
+function vatLines(cfg, items, amountKey, adj) {
+  const r = VATX.calc(cfg, items.map(i => ({ amount: i[amountKey], qty: i.qty, rate: i._vr })), adj);
+  items.forEach((i, k) => { const l = r.lines[k]; i.vat_rate = r.on ? l.rate : null; i.net_pre = l.net_pre; i.net_amount = l.net; i.vat_amount = l.vat; i.sd_amount = l.sd; });
+  return r;
+}
+const vatInfo = (r, cfg) => (r.on ? JSON.stringify({ rate: cfg.rate, sd_rate: cfg.sd_rate, basis: cfg.basis, by_rate: r.by_rate, net_pre: r.net_pre }) : null);
+async function cleanVat(b) {
+  const D = VATX.DEFAULTS, v = VATX.normalize(b), out = { enabled: !!b.enabled };
+  const pct = (x, name, max = 100) => { const n = Number(x); if (!(n >= 0) || n > max) bad(`${name} must be between 0 and ${max}`); return Math.round(n * 1000) / 1000; };
+  const meth = m => { if (!VATX.METHODS[m]) bad('Choose how VAT is worked out'); return m; };
+  out.method = meth(v.method); out.rate = pct(v.rate, 'VAT rate'); out.sd_rate = pct(v.sd_rate || 0, 'SD rate', 500);
+  out.basis = v.basis === 'total' ? 'total' : 'line';
+  out.formula = str(v.formula, 200) || D.formula; const fe = VATX.checkFormula(out.formula); if (fe) bad(fe);
+  out.formula_adds = !!v.formula_adds; out.unit_amount = pct(v.unit_amount || 0, 'Per-unit VAT amount', 1e6);
+  out.rounding = ['paisa', 'taka', 'up', 'down'].includes(v.rounding) ? v.rounding : 'paisa';
+  out.round_at = v.round_at === 'total' ? 'total' : 'line';
+  out.turnover_rate = pct(v.turnover_rate || 0, 'Turnover tax rate');
+  out.rates = (v.rates || []).slice(0, 20).map(r => ({ name: str(r.name, 40) || 'Rate', rate: pct(r.rate, 'Rate') }));
+  out.sections = {};
+  for (const sec of VATX.SECS) {
+    const x = v.sections[sec] || {}, o = { on: !!x.on };
+    if (x.method) o.method = meth(x.method);
+    if (x.rate !== undefined && x.rate !== '' && x.rate !== null) o.rate = pct(x.rate, `${sec.toUpperCase()} VAT rate`);
+    if (x.formula) { o.formula = str(x.formula, 200); const e = VATX.checkFormula(o.formula); if (e) bad(`${sec.toUpperCase()}: ${e}`); }
+    if (x.formula_adds !== undefined && x.formula_adds !== '') o.formula_adds = !!x.formula_adds;
+    if (x.unit_amount !== undefined && x.unit_amount !== '') o.unit_amount = pct(x.unit_amount, 'Per-unit VAT amount', 1e6);
+    if (x.basis) o.basis = x.basis === 'total' ? 'total' : 'line';
+    out.sections[sec] = o;
+  }
+  out.product_rates = {};
+  for (const [k, r] of Object.entries(v.product_rates || {}).slice(0, 300)) if (str(k, 80) && r !== '' && r !== null && r !== undefined) out.product_rates[str(k, 80)] = pct(r, `VAT rate for ${k}`);
+  const d = v.display;
+  out.display = { show_on_invoice: !!d.show_on_invoice, line_price: d.line_price === 'gross' ? 'gross' : 'net', show_line_vat: !!d.show_line_vat, show_rate: !!d.show_rate,
+    show_breakdown: !!d.show_breakdown, label: str(d.label, 20) || 'VAT', sd_label: str(d.sd_label, 20) || 'SD', show_bin: !!d.show_bin, bin: str(d.bin, 40),
+    bin_label: str(d.bin_label, 20) || 'BIN', title: str(d.title, 60), note: str(d.note, 300) };
+  return out;
+}
+Object.assign(H, { vatFor, vatLines, vatInfo, loadVat, VATX });
+app.get('/api/vat/press-products', can('settings'), wrap(async (req, res) => res.json((await q(`SELECT DISTINCT product FROM press_items WHERE product IS NOT NULL ORDER BY 1 LIMIT 300`)).map(r => r.product))));
 /** Validates and normalises invoice lines; returns { items, subtotal } */
 async function buildItems(c, req, div, items) {
   if (!Array.isArray(items) || !items.length) bad('Add at least one item');
@@ -1575,13 +1649,13 @@ async function buildItems(c, req, div, items) {
       if (!p) bad(n + 'select a plate size');
       const qty = num(it.qty, n + 'Quantity', { int: true });
       const rate = num(it.rate, n + 'Rate', { allowZero: true });
-      out.push({ product_id: p.id, qty, rate, line_total: r2(qty * rate), description: str(it.description) });
+      out.push({ product_id: p.id, qty, rate, line_total: r2(qty * rate), description: str(it.description), _vr: p.vat_rate == null ? null : +p.vat_rate });
     } else if (it.kind === 'piece') {   // per-piece items (PVC ID card etc.) — priced per piece, no roll stock
       const desc = str(it.description, 200); if (!desc) bad(n + 'enter a description for the piece item (e.g. PVC ID Card)');
       const qty = num(it.qty, n + 'Quantity', { int: true });
       const rate = num(it.rate, n + 'Rate per piece', { allowZero: true });
       out.push({ kind: 'piece', media_id: null, art_w: 0, art_l: 0, qty, orientation: null, across: 1, sqft: 0, rate, line_total: r2(qty * rate), used_length: 0,
-        wastage_length: 0, wastage_reason: null, fit_status: null, override_reason: null, print_entry_id: null, description: desc });
+        wastage_length: 0, wastage_reason: null, fit_status: null, override_reason: null, print_entry_id: null, description: desc, _vr: null });
     } else {
       let pe = null;
       if (it.print_entry_id) {
@@ -1603,19 +1677,27 @@ async function buildItems(c, req, div, items) {
       const sqft = r2(art_w * art_l * qty);
       out.push({ kind: 'sqft', media_id: md.id, art_w, art_l, qty, orientation, across: calc.across, sqft, rate, line_total: r2(sqft * rate), used_length: calc.used_length,
         wastage_length: wl, wastage_reason: wl > 0 ? (pe ? pe.wastage_reason : it.wastage_reason) : null, fit_status: ovr ? 'OVERRIDE' : 'OK', override_reason: ovr,
-        print_entry_id: pe?.id || null, description: str(it.description), _media: md, _calc: calc });
+        print_entry_id: pe?.id || null, description: str(it.description), _media: md, _calc: calc, _vr: md.vat_rate == null ? null : +md.vat_rate });
     }
   }
   return { items: out, subtotal: r2(out.reduce((s, i) => s + i.line_total, 0)) };
 }
+/** VAT for a CTP / PVC invoice: computes it on the lines and stores the totals on the invoice. Returns the grand total. */
+async function applyInvoiceVat(c, div, id, items, discount) {
+  const cfg = await vatFor(div), r = vatLines(cfg, items, 'line_total', -discount);
+  await c.query(`UPDATE ${div}_invoices SET grand_total=$1, vat_method=$2, vat_adds=$3, net_total=$4, vat_amount=$5, sd_amount=$6, vat_info=$7 WHERE id=$8`,
+    [r.grand, r.on ? cfg.method : null, r.on && r.adds, r.net, r.vat, r.sd, vatInfo(r, cfg || {}), id]);
+  return r.grand;
+}
 async function saveItems(c, div, invoiceId, items) {
   await c.query(`DELETE FROM ${div}_invoice_items WHERE invoice_id=$1`, [invoiceId]);
   for (const it of items) {
-    if (div === 'ctp') await c.query(`INSERT INTO ctp_invoice_items(invoice_id,product_id,qty,rate,line_total,description) VALUES($1,$2,$3,$4,$5,$6)`,
-      [invoiceId, it.product_id, it.qty, it.rate, it.line_total, it.description]);
-    else await c.query(`INSERT INTO pvc_invoice_items(invoice_id,media_id,art_w,art_l,qty,orientation,across,sqft,rate,line_total,used_length,wastage_length,wastage_reason,fit_status,override_reason,print_entry_id,description,kind)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-      [invoiceId, it.media_id, it.art_w, it.art_l, it.qty, it.orientation, it.across, it.sqft, it.rate, it.line_total, it.used_length, it.wastage_length, it.wastage_reason, it.fit_status, it.override_reason, it.print_entry_id, it.description, it.kind || 'sqft']);
+    const V = [it.vat_rate ?? null, it.net_pre ?? it.line_total, it.net_amount ?? it.line_total, it.vat_amount || 0, it.sd_amount || 0];
+    if (div === 'ctp') await c.query(`INSERT INTO ctp_invoice_items(invoice_id,product_id,qty,rate,line_total,description,vat_rate,net_pre,net_amount,vat_amount,sd_amount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [invoiceId, it.product_id, it.qty, it.rate, it.line_total, it.description, ...V]);
+    else await c.query(`INSERT INTO pvc_invoice_items(invoice_id,media_id,art_w,art_l,qty,orientation,across,sqft,rate,line_total,used_length,wastage_length,wastage_reason,fit_status,override_reason,print_entry_id,description,kind,vat_rate,net_pre,net_amount,vat_amount,sd_amount)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+      [invoiceId, it.media_id, it.art_w, it.art_l, it.qty, it.orientation, it.across, it.sqft, it.rate, it.line_total, it.used_length, it.wastage_length, it.wastage_reason, it.fit_status, it.override_reason, it.print_entry_id, it.description, it.kind || 'sqft', ...V]);
   }
 }
 const nowTime = () => new Intl.DateTimeFormat('en-GB', { timeZone: CONFIG.timezone, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
@@ -1634,6 +1716,8 @@ async function confirmInvoice(c, req, div, id, paid) {
   if (!inv) bad('Invoice not found', 404);
   if (inv.status !== 'draft') bad('Only draft invoices can be confirmed');
   const { items } = await buildItems(c, req, div, (await c.query(`SELECT * FROM ${div}_invoice_items WHERE invoice_id=$1 ORDER BY id`, [id])).rows);
+  inv.grand_total = +(await applyInvoiceVat(c, div, id, items, +inv.discount));   // VAT as per today's settings
+  await saveItems(c, div, id, items);
   const inv_no = await nextNo(c, div + '_inv');
   if (div === 'ctp') {
     const need = {};
@@ -1677,10 +1761,11 @@ app.post('/api/:div/invoices', wrap(async (req, res) => {
     if (!cust) bad('Select a customer from the list (or add a new one)');
     const { items, subtotal } = await buildItems(c, req, div, b.items);
     const discount = r2(b.discount); if (discount < 0 || discount > subtotal) bad('Discount must be between 0 and subtotal');
-    const grand = r2(subtotal - discount);
+    let grand = r2(subtotal - discount);
     const inv = (await c.query(`INSERT INTO ${div}_invoices(date,customer_id,subtotal,discount,grand_total,payment_method,job_no,delivery_date,remarks,created_by,created_by_name,created_role)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
       [date, cust.id, subtotal, discount, grand, b.payment_method || 'Cash', str(b.job_no), b.delivery_date || null, str(b.remarks), u.id, u.full_name, u.role_name])).rows[0];
+    grand = await applyInvoiceVat(c, div, inv.id, items, discount);
     await saveItems(c, div, inv.id, items);
     await audit(c, u, 'create', div + '_invoice', inv.id, { total: grand, items: items.length });
     if (b.confirm) await confirmInvoice(c, req, div, inv.id, b.paid_amount);
@@ -1701,8 +1786,9 @@ app.put('/api/:div/invoices/:id', wrap(async (req, res) => {
     await c.query(`UPDATE ${div}_invoices SET date=$1, customer_id=$2, subtotal=$3, discount=$4, grand_total=$5, payment_method=$6, job_no=$7, delivery_date=$8, remarks=$9,
       updated_by=$10, updated_by_name=$11, updated_at=now() WHERE id=$12`,
       [date, b.customer_id, subtotal, discount, r2(subtotal - discount), b.payment_method || 'Cash', str(b.job_no), b.delivery_date || null, str(b.remarks), u.id, u.full_name, id]);
+    const grand = await applyInvoiceVat(c, div, id, items, discount);
     await saveItems(c, div, id, items);
-    await audit(c, u, 'update', div + '_invoice', id, { before: old.grand_total, after: r2(subtotal - discount) });
+    await audit(c, u, 'update', div + '_invoice', id, { before: old.grand_total, after: grand });
     if (b.confirm) await confirmInvoice(c, req, div, id, b.paid_amount);
     return getInvoice(c, div, id);
   });
@@ -2265,6 +2351,12 @@ app.put('/api/settings', can('settings'), wrap(async (req, res) => {
   await tx(async c => {
     if (req.body.settings?.sections) await c.query(`INSERT INTO settings(key,value) VALUES('sections',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(cleanSections(req.body.settings.sections))]);
     if (req.body.settings?.company?.logo_size !== undefined) { const ls = +req.body.settings.company.logo_size; if (!(ls >= 30 && ls <= 220)) bad('Logo size must be between 30 and 220'); req.body.settings.company.logo_size = Math.round(ls); }
+    if (req.body.settings?.vat) {
+      await c.query(`INSERT INTO settings(key,value) VALUES('vat',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(await cleanVat(req.body.settings.vat))]);
+      const pv = req.body.product_vat || {}, rate = x => (x === '' || x === null || x === undefined ? null : Number(x));
+      for (const [id, r] of Object.entries(pv.ctp || {})) { const n = rate(r); if (n !== null && !(n >= 0 && n <= 100)) bad('VAT rate must be 0–100'); await c.query(`UPDATE ctp_products SET vat_rate=$1 WHERE id=$2`, [n, +id]); }
+      for (const [id, r] of Object.entries(pv.pvc || {})) { const n = rate(r); if (n !== null && !(n >= 0 && n <= 100)) bad('VAT rate must be 0–100'); await c.query(`UPDATE pvc_media SET vat_rate=$1 WHERE id=$2`, [n, +id]); }
+    }
     for (const k of ['company', 'pvc', 'ctp', 'lists']) if (req.body.settings?.[k])
       await c.query(`INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, [k, JSON.stringify(k === 'lists' ? cleanLists({ ...(await lists()), ...req.body.settings.lists }) : { ...(await getSetting(k)), ...req.body.settings[k] })]);
     for (const s of req.body.sequences || []) {

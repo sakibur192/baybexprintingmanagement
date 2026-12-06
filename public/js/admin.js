@@ -3,7 +3,7 @@
 App.pages.admin = {
   title: 'Users & Settings', tab: null,
   async render(v, sub) {
-    const tabs = [['users', 'Users', 'users'], ['roles', 'Roles & Permissions', 'users'], ['settings', 'Settings', 'settings'], ['sections', 'Sections (on / off & order)', 'settings'], ['backup', 'Backup & Restore', 'backup'], ['audit', 'Audit Log', 'audit']].filter(t => can(t[2]));
+    const tabs = [['users', 'Users', 'users'], ['roles', 'Roles & Permissions', 'users'], ['settings', 'Settings', 'settings'], ['sections', 'Sections (on / off & order)', 'settings'], ['vat', 'VAT (মূসক)', 'settings'], ['backup', 'Backup & Restore', 'backup'], ['audit', 'Audit Log', 'audit']].filter(t => can(t[2]));
     if (sub) this.tab = sub;
     if (!this.tab || !tabs.find(t => t[0] === this.tab)) this.tab = tabs[0][0];
     v.innerHTML = `<div class="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === this.tab ? 'on' : ''}">${l}</button>`).join('')}</div><div id="pane" class="tabpane"></div>`;

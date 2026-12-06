@@ -109,7 +109,7 @@ module.exports = function installPress(h) {
     actual.outsourcing += +(await c.query(`SELECT COALESCE(SUM(cost),0) v FROM press_outsourcing WHERE order_id=$1`, [orderId])).rows[0].v;
     for (const m of (await c.query(`SELECT category, SUM(amount) amt FROM press_costs WHERE order_id=$1 AND NOT voided GROUP BY category`, [orderId])).rows) actual[COST_CATS[m.category] ? m.category : 'other'] += +m.amt;
     for (const k in est) { est[k] = r2(est[k]); actual[k] = r2(actual[k]); }
-    const inv = (await c.query(`SELECT grand_total, COALESCE(vat_amount,0) vat FROM press_invoices WHERE order_id=$1 AND status='final'`, [orderId])).rows[0];
+    const inv = (await c.query(`SELECT grand_total, COALESCE(vat_amount,0) + COALESCE(sd_amount,0) vat FROM press_invoices WHERE order_id=$1 AND status='final'`, [orderId])).rows[0];
     const selling = r2(inv ? +inv.grand_total - +inv.vat : items.reduce((s, i) => s + +i.total, 0));   // VAT is collected for government, not income
     const ohp = +(await pressSettings()).overhead_pct || 0;   // optional share of electricity / rent / maintenance (Press Settings)
     const est_direct = r2(Object.values(est).reduce((a, b) => a + b, 0)), act_direct = r2(Object.values(actual).reduce((a, b) => a + b, 0));
@@ -991,7 +991,7 @@ module.exports = function installPress(h) {
     const items = (await c.query(`SELECT * FROM press_items WHERE order_id=$1 AND NOT cancelled ORDER BY sl, id`, [o.id])).rows, del = await deliveredMap(c, o.id);
     const paid = +(await c.query(`SELECT COALESCE(SUM(p.amount - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_id=p.id),0)),0) v FROM payments p WHERE order_id=$1 AND NOT voided`, [o.id])).rows[0].v;
     return { order: o, all_delivered: items.every(i => (del[i.id] || 0) >= +i.qty - 1e-9), paid_advance: r2(paid),
-      items: items.map(i => ({ item_id: i.id, product: i.product, description: [i.description, i.size, i.paper && `${i.paper} ${i.gsm || ''}`.trim(), i.colour].filter(Boolean).join(' · '), qty: +i.qty, delivered: del[i.id] || 0, unit: i.unit, unit_price: +i.unit_price })) };
+      items: items.map(i => ({ item_id: i.id, product: i.product, template: i.template, description: [i.description, i.size, i.paper && `${i.paper} ${i.gsm || ''}`.trim(), i.colour].filter(Boolean).join(' · '), qty: +i.qty, delivered: del[i.id] || 0, unit: i.unit, unit_price: +i.unit_price })) };
   }))));
   async function createInvoice(c, req, b) {
     const u = req.user;
@@ -1012,19 +1012,23 @@ module.exports = function installPress(h) {
       const qty = closeEarly && b.bill_delivered_only !== false ? (del[i.id] || 0) : +i.qty;
       const up = priceOf[i.id] !== undefined ? Number(priceOf[i.id]) : +i.unit_price;
       if (!(up >= 0)) bad(`${i.product}: price must be 0 or more`);
-      return { item_id: i.id, product: i.product, description: [i.description, i.size, i.paper && `${i.paper} ${i.gsm ? i.gsm + ' GSM' : ''}`.trim(), i.colour, i.sides, i.finishing].filter(Boolean).join(' · '), qty, unit: i.unit, unit_price: up, total: r2(qty * up) };
+      return { item_id: i.id, product: i.product, template: i.template, description: [i.description, i.size, i.paper && `${i.paper} ${i.gsm ? i.gsm + ' GSM' : ''}`.trim(), i.colour, i.sides, i.finishing].filter(Boolean).join(' · '), qty, unit: i.unit, unit_price: up, total: r2(qty * up) };
     }).filter(l => l.qty > 0);
     if (!lines.length) bad('Nothing was delivered — nothing to invoice');
     const subtotal = r2(lines.reduce((s, l) => s + l.total, 0));
     const discount = r2(Math.max(0, +b.discount || 0)), adjustment = r2(+b.adjustment || 0);
     if (adjustment && !str(b.adjustment_note)) bad('Write a note for the adjustment');
     const base = r2(subtotal - discount + adjustment); if (base < 0) bad('Final total cannot be negative');
-    const vatPct = +(await pressSettings()).vat_pct || 0, vat = r2(base * vatPct / 100), grand = r2(base + vat);   // VAT only when set in Press Settings
+    const cfg = await h.vatFor('press'), pr = (await h.loadVat()).product_rates;   // VAT rules: Settings → VAT (a product type can have its own rate)
+    lines.forEach(l => { const x = pr[l.product] ?? pr[l.template]; l._vr = x === undefined ? null : +x; });
+    const vr = h.vatLines(cfg, lines, 'total', adjustment - discount), grand = vr.grand, vat = vr.vat, vatPct = vr.on ? cfg.rate : 0;
     const inv_no = await nextNo(c, 'press_inv');
-    const inv = (await c.query(`INSERT INTO press_invoices(inv_no,date,order_id,customer_id,status,subtotal,discount,adjustment,adjustment_note,grand_total,closed_early,close_reason,remarks,created_by,created_by_name,created_role,vat_pct,vat_amount)
-      VALUES($1,$2,$3,$4,'final',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
-      [inv_no, date, o.id, o.customer_id, subtotal, discount, adjustment, str(b.adjustment_note, 300), grand, closeEarly, str(b.close_reason, 500), str(b.remarks, 500), u.id, u.full_name, u.role_name, vatPct, vat])).rows[0];
-    for (const l of lines) await c.query(`INSERT INTO press_invoice_items(invoice_id,item_id,product,description,qty,unit,unit_price,total) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [inv.id, l.item_id, l.product, l.description, l.qty, l.unit, l.unit_price, l.total]);
+    const inv = (await c.query(`INSERT INTO press_invoices(inv_no,date,order_id,customer_id,status,subtotal,discount,adjustment,adjustment_note,grand_total,closed_early,close_reason,remarks,created_by,created_by_name,created_role,vat_pct,vat_amount,vat_method,vat_adds,net_total,sd_amount,vat_info)
+      VALUES($1,$2,$3,$4,'final',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
+      [inv_no, date, o.id, o.customer_id, subtotal, discount, adjustment, str(b.adjustment_note, 300), grand, closeEarly, str(b.close_reason, 500), str(b.remarks, 500), u.id, u.full_name, u.role_name, vatPct, vat,
+        vr.on ? cfg.method : null, vr.on && vr.adds, vr.net, vr.sd, h.vatInfo(vr, cfg || {})])).rows[0];
+    for (const l of lines) await c.query(`INSERT INTO press_invoice_items(invoice_id,item_id,product,description,qty,unit,unit_price,total,vat_rate,net_pre,net_amount,vat_amount,sd_amount) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [inv.id, l.item_id, l.product, l.description, l.qty, l.unit, l.unit_price, l.total, l.vat_rate, l.net_pre, l.net_amount, l.vat_amount, l.sd_amount]);
     // earlier payments of this order (advance, during work, at delivery) are applied first
     let left = grand;
     for (const p of (await c.query(`SELECT p.id, p.amount - COALESCE((SELECT SUM(amount) FROM payment_allocations WHERE payment_id=p.id),0) free FROM payments p WHERE order_id=$1 AND NOT voided ORDER BY date, id FOR UPDATE`, [o.id])).rows) {
@@ -1380,8 +1384,18 @@ CREATE TABLE IF NOT EXISTS press_invoices(id SERIAL PRIMARY KEY, inv_no TEXT UNI
 CREATE UNIQUE INDEX IF NOT EXISTS ux_press_inv_order ON press_invoices(order_id) WHERE status='final';
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_pct NUMERIC(6,2) DEFAULT 0;
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_method TEXT;
+ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_adds BOOLEAN DEFAULT false;
+ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS net_total NUMERIC(14,2);
+ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_info JSONB;
 CREATE TABLE IF NOT EXISTS press_invoice_items(id SERIAL PRIMARY KEY, invoice_id INT NOT NULL REFERENCES press_invoices(id) ON DELETE CASCADE, item_id INT REFERENCES press_items(id), product TEXT, description TEXT,
   qty NUMERIC(14,2), unit TEXT, unit_price NUMERIC(14,4), total NUMERIC(14,2));
+ALTER TABLE press_invoice_items ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(6,2);
+ALTER TABLE press_invoice_items ADD COLUMN IF NOT EXISTS net_pre NUMERIC(14,2);
+ALTER TABLE press_invoice_items ADD COLUMN IF NOT EXISTS net_amount NUMERIC(14,2);
+ALTER TABLE press_invoice_items ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
+ALTER TABLE press_invoice_items ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;
 CREATE TABLE IF NOT EXISTS refunds(id SERIAL PRIMARY KEY, refund_no TEXT UNIQUE, date DATE NOT NULL, time TEXT, customer_id INT NOT NULL REFERENCES customers(id), amount NUMERIC(14,2) NOT NULL, method TEXT, reference TEXT,
   reason TEXT NOT NULL, order_id INT, related TEXT, voided BOOLEAN DEFAULT false, void_reason TEXT, created_by INT, created_by_name TEXT, created_role TEXT, created_at TIMESTAMPTZ DEFAULT now());
 CREATE INDEX IF NOT EXISTS ix_refund_c ON refunds(customer_id);

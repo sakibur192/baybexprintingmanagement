@@ -8,10 +8,11 @@ const SREP = [
   { key: 'ctp', label: 'CTP', perm: ['ctp.view', 'ctp.invoice'] },
   { key: 'internal', label: 'Internal Inventory', perm: ['internal'] },
   { key: 'accounts', label: 'Daily Cash (all sections)', perm: ['accounts.view', 'payments'], always: true },
+  { key: 'vat', label: 'VAT (মূসক)', perm: ['reports'], always: true, when: () => !!App.meta?.settings?.vat?.enabled },
 ];
 const srepAllowed = () => {
   const { order } = secCfg(), pos = k => { const i = order.indexOf(k); return i < 0 ? 99 : i; };
-  return SREP.filter(s => (s.always || secOn(s.key)) && can('reports') && can(...s.perm)).sort((a, b) => (a.always ? 98 : pos(a.key)) - (b.always ? 98 : pos(b.key)));
+  return SREP.filter(s => (!s.when || s.when()) && (s.always || secOn(s.key)) && can('reports') && can(...s.perm)).sort((a, b) => (a.always ? 98 : pos(a.key)) - (b.always ? 98 : pos(b.key)));
 };
 function srepRange(p) {
   const t = App.today, dow = new Date(t + 'T00:00:00Z').getUTCDay();   // 0 Sun … 6 Sat — Bangladesh week starts Saturday

@@ -16,7 +16,8 @@ const DIVN = { ctp: 'CTP', pvc: 'PVC', gen: 'General' };
 function invoiceDoc(inv) {
   const c = App.meta.settings.company || {};
   const isCtp = inv.division === 'ctp';
-  const title = isCtp ? (c.ctp_invoice_title || 'BILL / ORDER SHEET') : (c.pvc_invoice_title || 'PVC / DIGITAL PRINT INVOICE');
+  const vv = vatView(inv);   // VAT display rules (Settings → VAT)
+  const title = vv.title || (isCtp ? (c.ctp_invoice_title || 'BILL / ORDER SHEET') : (c.pvc_invoice_title || 'PVC / DIGITAL PRINT INVOICE'));
   let rows;
   if (isCtp) {
     // paper-style: all plate sizes listed, filled where invoiced
@@ -24,28 +25,30 @@ function invoiceDoc(inv) {
     const plates = c.ctp_invoice_all_sizes ? App.meta.products.filter(p => p.active || used.has(p.id)) : [...App.meta.products.filter(p => used.has(p.id)), ...inv.items.filter(i => !App.meta.products.some(p => p.id === i.product_id)).map(i => ({ id: i.product_id, name: i.product, size_mm: i.size_mm }))].filter((p, k, a) => a.findIndex(x => x.id === p.id) === k);
     rows = plates.map(p => {
       const its = inv.items.filter(i => i.product_id === p.id);
-      const q = its.reduce((s, i) => s + i.qty, 0), amt = its.reduce((s, i) => s + i.line_total, 0);
-      const rate = its.length ? [...new Set(its.map(i => i.rate))].map(r => n0(r)).join(' / ') : '';
-      return `<tr><td><b>${esc(p.name)}</b>${p.alias ? ` <span class="muted">(${esc(p.alias)})</span>` : ''}</td><td class="muted">${esc(p.size_mm || '')}${p.size_in ? ' or, ' + esc(p.size_in) : ''}</td><td class="n">${q || ''}</td><td class="n">${rate}</td><td class="n">${amt ? nf2.format(amt) : ''}</td></tr>`;
+      const q = its.reduce((s, i) => s + i.qty, 0), amt = its.reduce((s, i) => s + vatLineAmt(vv, i, i.line_total), 0);
+      const rate = its.length ? [...new Set(its.map(i => vatLineRate(vv, i, i.rate, i.line_total)))].map(r => vv.net ? nf2.format(r) : n0(r)).join(' / ') : '';
+      return `<tr><td><b>${esc(p.name)}</b>${p.alias ? ` <span class="muted">(${esc(p.alias)})</span>` : ''}</td><td class="muted">${esc(p.size_mm || '')}${p.size_in ? ' or, ' + esc(p.size_in) : ''}</td><td class="n">${q || ''}</td><td class="n">${rate}</td>${vatLineCell(vv, its)}<td class="n">${amt ? nf2.format(amt) : ''}</td></tr>`;
     }).join('');
   } else {
-    rows = inv.items.map((i, k) => i.kind === 'piece' ? `<tr><td>${k + 1}</td><td><b>${esc(i.description)}</b> <span class="muted">per piece</span></td><td class="n">—</td><td class="n">${i.qty}</td><td class="n">—</td><td class="n">${nf2.format(i.rate)}/pc</td><td class="n">${nf2.format(i.line_total)}</td></tr>`
-      : `<tr><td>${k + 1}</td><td><b>${esc(i.category)}</b> <span class="muted">${+i.width_ft} ft roll</span>${i.description ? `<div class="muted">${esc(i.description)}</div>` : ''}</td><td class="n">${+i.art_w} × ${+i.art_l}</td><td class="n">${i.qty}</td><td class="n">${n0(i.sqft)}</td><td class="n">${nf2.format(i.rate)}</td><td class="n">${nf2.format(i.line_total)}</td></tr>`).join('');
+    const R = i => nf2.format(vatLineRate(vv, i, i.rate, i.line_total)), A = i => nf2.format(vatLineAmt(vv, i, i.line_total));
+    rows = inv.items.map((i, k) => i.kind === 'piece' ? `<tr><td>${k + 1}</td><td><b>${esc(i.description)}</b> <span class="muted">per piece</span></td><td class="n">—</td><td class="n">${i.qty}</td><td class="n">—</td><td class="n">${R(i)}/pc</td>${vatLineCell(vv, [i])}<td class="n">${A(i)}</td></tr>`
+      : `<tr><td>${k + 1}</td><td><b>${esc(i.category)}</b> <span class="muted">${+i.width_ft} ft roll</span>${i.description ? `<div class="muted">${esc(i.description)}</div>` : ''}</td><td class="n">${+i.art_w} × ${+i.art_l}</td><td class="n">${i.qty}</td><td class="n">${n0(i.sqft)}</td><td class="n">${R(i)}</td>${vatLineCell(vv, [i])}<td class="n">${A(i)}</td></tr>`).join('');
   }
-  const head = isCtp ? '<tr><th>Particulars</th><th>Plate size</th><th class="n">Qty of plate</th><th class="n">Rate</th><th class="n">Amount</th></tr>'
-    : '<tr><th>SL</th><th>Media / description</th><th class="n">Size (W × L ft)</th><th class="n">Qty</th><th class="n">Sq ft</th><th class="n">Rate/sq ft</th><th class="n">Amount</th></tr>';
+  const head = isCtp ? `<tr><th>Particulars</th><th>Plate size</th><th class="n">Qty of plate</th><th class="n">Rate</th>${vatLineHead(vv)}<th class="n">Amount</th></tr>`
+    : `<tr><th>SL</th><th>Media / description</th><th class="n">Size (W × L ft)</th><th class="n">Qty</th><th class="n">Sq ft</th><th class="n">Rate/sq ft</th>${vatLineHead(vv)}<th class="n">Amount</th></tr>`;
+  const vs = vatSumRows(inv, vv, inv.discount ? [['Subtotal', inv.subtotal], ['Discount', inv.discount, '− ']] : []);
   return `<div class="doc" style="position:relative">${inv.status === 'cancelled' ? '<div class="watermark">CANCELLED</div>' : inv.status === 'draft' ? '<div class="watermark" style="color:#7b8a9b22">DRAFT</div>' : ''}
     ${companyHeader(`<div style="text-align:right"><div class="doc-title">${title}</div><div style="font-size:20px;font-weight:800;margin-top:8px">${esc(inv.inv_no || 'DRAFT #' + inv.id)}</div></div>`)}
     <div class="meta"><div><b>Receiving date:</b> ${fdate(inv.date)}</div><div><b>Job no:</b> ${esc(inv.job_no || '')}</div>
       <div><b>Customer name:</b> ${esc(inv.customer)}${inv.company ? ' — ' + esc(inv.company) : ''}</div><div><b>Phone:</b> ${esc(inv.phone || '')}</div>
-      <div style="grid-column:1/-1"><b>Address:</b> ${esc(inv.address || '')}</div></div>
+      <div style="grid-column:1/-1"><b>Address:</b> ${esc(inv.address || '')}</div>${vv.meta}</div>
     <table><thead>${head}</thead><tbody>${rows}</tbody></table>
     <div class="row" style="align-items:flex-start;margin-top:10px">
       <div style="flex:1;font-size:12px"><div><b>App. delivery date:</b> ${fdate(inv.delivery_date)}</div><div><b>Up to date due balance:</b> ${tk(Math.max(0, inv.prev_due))}</div>
         <div><b>In word:</b> ${inWords(inv.grand_total)}</div><div class="muted">Payment: ${esc(inv.payment_method || '')} · Status: ${esc(inv.pay_status)}</div>${inv.remarks ? `<div><b>Remarks:</b> ${esc(inv.remarks)}</div>` : ''}</div>
-      <div class="sum">${inv.discount ? `<div><span>Subtotal</span><span>${nf2.format(inv.subtotal)}</span></div><div><span>Discount</span><span>− ${nf2.format(inv.discount)}</span></div>` : ''}
-        <div class="k"><span>TOTAL</span><span>${nf2.format(inv.grand_total)}</span></div><div><span>ADVANCE / PAID</span><span>${nf2.format(inv.paid)}</span></div><div class="k"><span>BALANCE</span><span>${nf2.format(inv.due)}</span></div></div></div>
-    <div class="fine">N.B: ${esc(c.invoice_note || '')}</div>
+      <div class="sum">${vs.pre}
+        <div class="k"><span>TOTAL</span><span>${nf2.format(inv.grand_total)}</span></div>${vs.post}<div><span>ADVANCE / PAID</span><span>${nf2.format(inv.paid)}</span></div><div class="k"><span>BALANCE</span><span>${nf2.format(inv.due)}</span></div></div></div>
+    ${vv.note ? `<div class="fine">${esc(vv.note)}</div>` : ''}<div class="fine">N.B: ${esc(c.invoice_note || '')}</div>
     <div class="sign"><div>Customer's signature</div><div>Authorize signature<br><span class="muted">${esc(inv.created_by_name || '')}</span></div></div></div>`;
 }
 function challanDoc(ch, div) {
@@ -129,6 +132,7 @@ function invoiceListPage(div) {
           <div class="note span2" id="stocknote" style="grid-column:span 2"></div></div>
           <div class="totals"><div class="r"><span>Subtotal</span><b id="sub">৳ 0.00</b></div>
             <div class="r"><span>Discount</span><input type="number" step="0.01" min="0" id="disc" value="${inv?.discount || 0}"></div>
+            <div id="vatrows"></div>
             <div class="r g"><span>Grand total</span><span id="gt">৳ 0.00</span></div>
             <div class="r"><span>Paid now</span><input type="number" step="0.01" min="0" id="paid" value="0"></div>
             <div class="r due"><span>Due</span><span id="due">৳ 0.00</span></div><div class="sub tr" id="words"></div></div></div>
@@ -168,7 +172,9 @@ function invoiceListPage(div) {
       };
       const totals = () => {
         lines.forEach(calcLine);
-        const sub = r2(lines.reduce((s, l) => s + l.line_total, 0)), disc = +$('#disc', v).value || 0, gt = r2(sub - disc), paid = +$('#paid', v).value || 0;
+        const sub = r2(lines.reduce((s, l) => s + l.line_total, 0)), disc = +$('#disc', v).value || 0, paid = +$('#paid', v).value || 0;
+        const vp = vatPreview(div, lines.map(l => ({ amount: l.line_total, qty: l.qty, rate: vatRateOf(div, l) })), -disc), gt = vp.r.grand;   // same VAT maths as the server
+        $('#vatrows', v).innerHTML = vp.html;
         $('#sub', v).textContent = tk(sub); $('#gt', v).textContent = tk(gt); $('#due', v).textContent = tk(Math.max(0, gt - paid)); $('#words', v).textContent = gt > 0 ? inWords(gt) : '';
         $$('tr[data-i]', lb).forEach(tr => { const l = lines[+tr.dataset.i]; $('[data-amt]', tr).textContent = tk(l.line_total); const sq = $('[data-sq]', tr); if (sq) sq.textContent = n0(l.sqft); });
         if (div === 'ctp') {
@@ -254,7 +260,7 @@ function invoiceListPage(div) {
           <button class="btn" id="prt">${ICON.print} Print / PDF</button></div></div>
         <div class="grid" style="grid-template-columns:1fr 340px;align-items:start"><div style="overflow:auto;padding:4px">${invoiceDoc(inv)}</div>
         <div><div class="panel"><h2>Summary</h2><div class="kv mt"><span>Status</span><span>${statusTag(inv.status)} ${statusTag(inv.pay_status)}</span><span>Delivery</span><span>${statusTag(inv.delivery_status)}</span>
-          <span>Total</span><b>${tk(inv.grand_total)}</b><span>Paid</span><b style="color:var(--ok)">${tk(inv.paid)}</b><span>Due</span><b style="color:var(--danger)">${tk(inv.due)}</b>
+          <span>Total</span><b>${tk(inv.grand_total)}</b>${+inv.vat_amount || +inv.sd_amount ? `<span>${esc(vatSet().display.label)}${+inv.sd_amount ? ' + SD' : ''}</span><span>${tk(+inv.vat_amount + +inv.sd_amount)} <span class="sub">${inv.vat_adds ? 'added' : 'included'}</span></span>` : ''}<span>Paid</span><b style="color:var(--ok)">${tk(inv.paid)}</b><span>Due</span><b style="color:var(--danger)">${tk(inv.due)}</b>
           <span>Customer balance</span><b>${tk(inv.prev_due)}</b></div><div class="divider"></div>
           <div class="kv small"><span>Created by</span><span>${esc(inv.created_by_name)} <span class="muted">(${esc(inv.created_role || '')})</span><br><span class="muted">${fdt(inv.created_at)}</span></span>
           ${inv.updated_by_name ? `<span>Edited by</span><span>${esc(inv.updated_by_name)}<br><span class="muted">${fdt(inv.updated_at)}</span></span>` : ''}

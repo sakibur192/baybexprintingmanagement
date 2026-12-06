@@ -535,6 +535,7 @@ const NAV = [
   { id: 'accounts', label: 'Accounts, Payments & Refunds', icon: 'money', perm: ['accounts.view', 'payments', 'refunds'], sec: 'shared' },
   { id: 'expenses', label: 'Expenses', icon: 'expense', perm: ['expenses'], sec: 'shared' },
   { id: 'section-report/accounts', label: 'Daily Cash Report', icon: 'chart', perm: ['reports'], sec: 'shared' },
+  { id: 'section-report/vat', label: 'VAT Report', icon: 'chart', perm: ['reports'], sec: 'shared', when: () => !!App.meta?.settings?.vat?.enabled },
   { id: 'reports', label: 'Reports Centre', icon: 'chart', perm: ['reports'], sec: 'shared' },
   { id: 'admin', label: 'Users & Settings', icon: 'gear', perm: ['users', 'settings', 'backup', 'audit'], sec: 'shared' },
   { id: 'android', label: 'App & Downloads', icon: 'phone', perm: ['dashboard'], sec: 'shared' },
@@ -552,7 +553,7 @@ const secOn = k => !secCfg().off.includes(k);
 /** NAV in the tenant's section order, switched-off sections removed */
 function navOrdered() {
   const { order, off } = secCfg(), out = NAV.filter(n => n.sec === 'overview');
-  for (const k of order) { if (off.includes(k)) continue; const S = SECTIONS.find(x => x.key === k); out.push({ cap: S.cap, sec: k }, ...NAV.filter(n => n.id && n.sec === k)); }
+  for (const k of order) { if (off.includes(k)) continue; const S = SECTIONS.find(x => x.key === k); out.push({ cap: S.cap, sec: k }, ...NAV.filter(n => n.id && n.sec === k && (!n.when || n.when()))); }
   return out;
 }
 
