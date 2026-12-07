@@ -127,8 +127,8 @@ module.exports = function installPress(h) {
     const n = (v, max = 1e7) => { const z = Number(v); return z >= 0 && z <= max ? Math.round(z * 10000) / 10000 : 0; };
     const map = (o, max) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 60).map(([k, v]) => [String(k).slice(0, 60), n(v, max)]));
     const out = {};
-    for (const k of ['paper_kg', 'plate', 'lam_sqft', 'per_1000_sheets', 'per_job', 'per_unit']) if (x[k]) out[k] = map(x[k]);
-    for (const k of ['print_per_1000', 'print_round', 'min_per_plate', 'gang_run', 'make_ready', 'wastage_pct', 'bleed', 'gripper', 'spot_uv_setup', 'overhead_pct', 'margin_pct']) if (x[k] !== undefined) out[k] = n(x[k], 100000);
+    for (const k of ['paper_kg', 'plate', 'lam_sqft', 'per_1000_sheets', 'per_job', 'per_unit', 'board_sqm', 'area_rates', 'items_blank', 'item_rates', 'lam_sheet', 'svc_rates']) if (x[k]) out[k] = map(x[k]);
+    for (const k of ['print_per_1000', 'print_min', 'print_round', 'min_per_plate', 'gang_run', 'make_ready', 'wastage_pct', 'bleed', 'gripper', 'spot_uv_setup', 'overhead_pct', 'margin_pct']) if (x[k] !== undefined) out[k] = n(x[k], 100000);
     if (Array.isArray(x.sheets)) {
       out.sheets = x.sheets.slice(0, 20).map(s => ({ name: str(s.name, 40) || `${+s.w} × ${+s.h}`, w: n(s.w, 100), h: n(s.h, 100), plate: str(s.plate, 60), ...(s.from && n(s.cut, 64) >= 1 ? { from: str(s.from, 40), cut: Math.round(n(s.cut, 64)) } : {}) })).filter(s => s.w > 0 && s.h > 0);
       const names = new Set(out.sheets.map(s => s.name)); out.sheets.forEach(s => { if (s.from && (!names.has(s.from) || s.from === s.name)) { delete s.from; delete s.cut; } });

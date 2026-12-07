@@ -65,7 +65,27 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  ok('Builder footer and calculator use the same estimate', true);
  ok('Box die size from L × W × H: tuck end 3 × 1.25 × 5 → 9 × 8.5 in; tray / sleeve differ', (()=>{const d=K.dieSize(3,1.25,5,'Reverse tuck end'),t=K.dieSize(3,1.25,5,'Tray (open top)');return d.w===9&&d.h===8.5&&t.w===14&&t.h===11.25;})());
  const bx=PCAT.CATALOG.find(p=>p.key==='box'), bxs={...PCAT.defaults(bx),size:'3 × 1.25 × 5 in'}, bxx=K.fromProduct(bx,bxs,5000,PCAT.toItem(bx,bxs));
- ok('Box: die size filled, die cutting + die making + pasting added', bxx.parts[0].w===9 && bxx.parts[0].box.L===3 && bxx.fin.includes('die_cut') && bxx.fin.includes('pasting') && K.calc(bxx).lines.some(l=>/die making/.test(l.label)), JSON.stringify(bxx.parts[0]));
+ ok('Box: die size filled, die cutting + die making + pasting added', bxx.parts[0].w===9 && bxx.parts[0].box.L===3 && bxx.fin.includes('die_cut') && bxx.fin.includes('pasting') && K.calc(bxx).lines.some(l=>/die making/i.test(l.label)&&l.once), JSON.stringify(bxx.parts[0]));
+ // v4: one-time vs quantity costs, minimum run, work-and-turn, every product has a model
+ ok('Printing minimum and round figure: 100 → 1,000 · 1,000 → 1,000 · 1,200 → 2,000 · 2,300 → 3,000', [100,1000,1200,2300].map(n=>K.charged(n,K.RATES)).join()==='1000,1000,2000,3000');
+ ok('Minimum 1,000 then blocks of 500: 1,200 → 1,500', K.charged(1200,{print_min:1000,print_round:500})===1500 && K.charged(300,{print_min:1000,print_round:500})===1000);
+ const solo=q=>K.calc({...vcq,qty:q,parts:[{...vcq.parts[0],gang:false}]});
+ const s100=solo(100),s10k=solo(10000),pl=r=>r.lines.filter(l=>l.g==='Plates').reduce((a,l)=>a+l.v,0);
+ ok('Plates are one-time: the same for 100 or 10,000 cards; only paper / printing grow', pl(s100)===pl(s10k) && s100.lines.find(l=>l.g==='Plates').once && s10k.variable>s100.variable && s100.once===s10k.once, JSON.stringify([pl(s100),pl(s10k)]));
+ ok('100 cards printed alone are charged for 1,000 impressions a plate', /charged as 1,000/.test(s100.lines.find(l=>l.g==='Printing').label));
+ const lf=PCAT.CATALOG.find(p=>p.key==='leaflet'), lfs={...PCAT.defaults(lf),sides:'Two side',colour:'4 colour (multicolour)'};
+ const lx=K.fromProduct(lf,lfs,5000,PCAT.toItem(lf,lfs)), lw=K.calc(lx), ls=K.calc({...lx,parts:[{...lx.parts[0],work:'sheetwise'}]});
+ ok('Two-sided leaflet: work-and-turn chosen, half the plates, cheaper than sheetwise', lw.parts[0].sheet.work==='turn' && lw.parts[0].sheet.plates*2===ls.parts[0].sheet.plates && lw.cost<ls.cost, JSON.stringify([lw.cost,ls.cost]));
+ const lad=K.ladder(vcq,K.RATES,[500,1000,5000]);
+ ok('More pieces → lower price each (one-time costs spread)', lad[0].cost_unit>=lad[1].cost_unit && lad[1].cost_unit>lad[2].cost_unit, JSON.stringify(lad.map(l=>l.cost_unit)));
+ const mm=PCAT.CATALOG.find(p=>p.key==='memo-book'), mr2=K.calc(K.fromProduct(mm,PCAT.defaults(mm),20,PCAT.toItem(mm,PCAT.defaults(mm))));
+ ok('Memo book costed by leaves (not like a diary)', mr2.model==='M3' && mr2.cost_unit<150 && /Leaves/.test(mr2.parts[0].name), mr2.cost_unit);
+ const pk=PCAT.CATALOG.find(p=>p.key==='pocket-calendar'), pr2=K.calc(K.fromProduct(pk,PCAT.defaults(pk),1000,PCAT.toItem(pk,PCAT.defaults(pk))));
+ ok('Pocket calendar is a gang-run card', pr2.model==='M2' && pr2.parts[0].sheet.gang && pr2.cost_unit<2, pr2.cost_unit);
+ const allOk=PCAT.CATALOG.map(p=>{const s=PCAT.defaults(p),q=p.qtys[1]||p.qtys[0],r=K.calc(K.fromProduct(p,s,q,PCAT.toItem(p,s)));return [p.key,r.ok&&r.cost_unit>0]}).filter(x=>!x[1]).map(x=>x[0]);
+ ok('Every product in the catalog now gives a cost (carton, bags, gift box, mug, ID, stamp, services too)', !allOk.length, allOk.join());
+ const ct=PCAT.CATALOG.find(p=>p.key==='carton'), crt=K.calc(K.fromProduct(ct,PCAT.defaults(ct),500));
+ ok('Carton: board area × rate per m², flexo block once', crt.lines.some(l=>/m²/.test(l.label)) && crt.lines.some(l=>/Flexo block/.test(l.label)&&l.once));
  await c('POST','/api/login',{business:BIZ,username:'admin',password:'admin123'});
  let ps=(await c('GET','/api/press/settings')).d;
  ok('Settings send the catalog + Calendar steps', ps.catalog.length===PCAT.CATALOG.length && ps.templates.some(t=>t.name==='Calendar'));
@@ -74,6 +94,8 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  ok('Save prices + hide a product', r.s===200 && r.d.catalog.find(p=>p.key==='wall-calendar').price.page===1.5 && r.d.catalog.find(p=>p.key==='envelope').on===false, JSON.stringify(r.d).slice(0,200));
  r=await c('PUT','/api/press/settings',{cost_rates:{print_round:500,gang_run:2000,paper_sheets:[{paper:'Art card',gsm:300,w:23,h:36,price:22},{paper:'',gsm:1,w:1,h:1,price:1}],sheets:[{name:'Demy',w:18,h:23,plate:'Demy Plate',from:'Double demy',cut:2},{name:'Double demy',w:23,h:36,plate:'Double Demy Plate'},{name:'Odd',w:10,h:10,plate:'Mini Plate',from:'Nope',cut:2}]}});
  ok('Rates saved: round figure, gang run, paper price list (bad rows dropped), sheet sizes (bad "cut from" dropped)', r.s===200 && r.d.cost_rates.print_round===500 && r.d.cost_rates.paper_sheets.length===1 && r.d.cost_rates.paper_sheets[0].price===22 && r.d.cost_rates.sheets.find(s=>s.name==='Demy').cut===2 && !r.d.cost_rates.sheets.find(s=>s.name==='Odd').from, JSON.stringify(r.d.cost_rates));
+ r=await c('PUT','/api/press/settings',{cost_rates:{print_min:500,board_sqm:{'3 ply':40},items_blank:{'Mug (white)':120}}});
+ ok('Rates saved: printing minimum and the new product rates', r.s===200 && r.d.cost_rates.print_min===500 && r.d.cost_rates.board_sqm['3 ply']===40 && r.d.cost_rates.items_blank['Mug (white)']===120, JSON.stringify(r.d.cost_rates).slice(0,200));
  await c('PUT','/api/press/settings',{cost_rates:'reset'});
  ok('Product without a name refused', (await c('PUT','/api/press/settings',{catalog:[{name:''}]})).s===400);
  ok('Bad template falls back safely', (await c('PUT','/api/press/settings',{catalog:[...cat,{name:'Danglers',template:'nope',fields:[{k:'size',label:'Size',opts:['A4'],to:'size'}]}]})).d.catalog.find(p=>p.name==='Danglers').template==='Other');

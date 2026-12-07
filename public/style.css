@@ -680,3 +680,29 @@ body:has(.pc-mini) .fab{display:none}
 .pc-rg.wide label{display:grid;grid-template-columns:1fr 90px 44px;gap:6px;align-items:center;font-size:12.5px}
 .pc-rg.wide label span small{display:block;color:var(--muted);font-size:11px}
 .pc-rates summary small{color:var(--muted);font-weight:500}
+/* calculator v4 — model bar, one-time vs quantity costs, quantity ladder, rates side panel */
+.pc-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.pc-top #pcrbtn{margin-left:auto}
+.pc-model{background:#0f172a;color:#fff;border-radius:8px;padding:3px 10px;font-weight:700;font-size:12.5px}
+.pc-sh{display:flex;align-items:baseline;gap:6px;font-weight:700;color:var(--text,#0f172a);margin:10px 0 4px;padding:6px 8px;border-radius:8px;background:var(--bg,#f1f5f9)}
+.pc-sh small{color:var(--muted);font-weight:500}.pc-sh b{margin-left:auto}
+.pc-sh.once{background:#eef2ff}
+.pc-lad table{width:100%;border-collapse:collapse;font-size:13px}
+.pc-lad th,.pc-lad td{padding:5px 6px;border-bottom:1px solid var(--line,#e5e7eb);text-align:left}
+.pc-lad td.n,.pc-lad th.n{text-align:right}
+.pc-lad tr[data-lq]{cursor:pointer}.pc-lad tr[data-lq]:hover{background:var(--bg,#f6f7f9)}
+.pc-lad tr.on{background:#ecfdf5;font-weight:700}
+.pc-tag.ok{background:#ecfdf5;color:#166534}
+.pc-drawer{position:fixed;inset:0;z-index:9000;pointer-events:none}
+.pc-drawer .pc-dback{position:absolute;inset:0;background:rgba(15,23,42,.35);opacity:0;transition:opacity .2s}
+.pc-drawer aside{position:absolute;top:0;right:0;bottom:0;width:min(760px,100vw);background:var(--card,#fff);box-shadow:-8px 0 30px rgba(0,0,0,.2);transform:translateX(100%);transition:transform .25s;display:flex;flex-direction:column}
+.pc-drawer.open{pointer-events:auto}.pc-drawer.open .pc-dback{opacity:1}.pc-drawer.open aside{transform:none}
+.pc-dh{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line,#e5e7eb)}
+.pc-dh small{color:var(--muted);font-weight:500;margin-left:6px}
+.pc-db{overflow:auto;padding:10px 16px 30px;flex:1}
+.pc-jump{position:sticky;top:-10px;background:var(--card,#fff);padding:6px 0;z-index:2}
+.pc-rsec,.pc-rates-g{scroll-margin-top:120px}
+.pc-sh{flex-wrap:wrap}.pc-sh small{flex-basis:100%;order:3;font-size:11.5px}
+@media(max-width:1100px){.pc-wrap{grid-template-columns:minmax(0,1fr)}}
+.pc-wrap>*{min-width:0}.pc-lad{overflow-x:auto}
+.pc-jump{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}.pc-jump .chip{flex:0 0 auto}

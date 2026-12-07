@@ -140,7 +140,7 @@
       F('colour', 'Colour', 'কালার', COLOUR, 'colour'), F('lamination', 'Finish', 'ফিনিশ', LAM, 'finishing'),
       F('window', 'Window', 'জানালা', ['No window', 'With window (PVC)'], 'finishing'), F('pasting', 'Making', 'তৈরি', ['Die-cut + pasting', 'Die-cut only (flat)'], 'finishing')]),
     P('carton', 'Carton (corrugated)', 'কার্টন', '🗃️', 'Packaging', 'Box / Packaging / Carton', 'pcs', [100, 200, 500, 1000, 2000], [
-      F('size', 'Size', 'সাইজ', ['Small (up to 10 in)', 'Medium (10–18 in)', 'Large (18–24 in)'], 'size', { hint: 'or type L × W × H' }),
+      F('size', 'Size', 'সাইজ', ['Small 10 × 8 × 6 in', 'Medium 16 × 12 × 10 in', 'Large 22 × 16 × 14 in'], 'size', { hint: 'type L × W × H, e.g. 18 × 12 × 10 in' }),
       F('paper', 'Ply', 'প্লাই', ['3 ply', '5 ply', '7 ply'], 'paper'), F('colour', 'Print', 'প্রিন্ট', ['1 colour', '2 colour', 'No print'], 'colour')]),
     P('paper-bag', 'Paper Bag / Shopping Bag', 'পেপার ব্যাগ', '🛍️', 'Packaging', 'Box / Packaging / Carton', 'pcs', [200, 500, 1000, 2000, 5000], [
       F('size', 'Size', 'সাইজ', ['Small (8 × 10 × 3 in)', 'Medium (10 × 14 × 4 in)', 'Large (14 × 18 × 5 in)', 'Bottle bag (4 × 14 × 4 in)'], 'size'),
@@ -150,12 +150,12 @@
 
     P('food-box', 'Food Box / Pizza / Burger Box', 'ফুড বক্স', '🍱', 'Packaging', 'Box / Packaging / Carton', 'pcs', [500, 1000, 2000, 5000], [
       F('type', 'Box', 'বক্স', ['Burger box', 'Pizza box', 'Sweet box', 'Cake box', 'Biryani / meal box', 'Snacks box', 'Fries scoop']),
-      F('size', 'Size', 'সাইজ', ['Small', 'Medium', 'Large', '8 in pizza', '10 in pizza', '12 in pizza'], 'size', { hint: 'or type L × W × H' }),
+      F('size', 'Size', 'সাইজ', ['Small 4 × 4 × 3 in', 'Medium 6 × 6 × 3 in', 'Large 8 × 8 × 3.5 in', '8 in pizza (8 × 8 × 1.5 in)', '10 in pizza (10 × 10 × 1.5 in)', '12 in pizza (12 × 12 × 1.75 in)'], 'size', { hint: 'or type L × W × H' }),
       F('paper', 'Board', 'বোর্ড', ['Food grade board 300 GSM', 'Duplex board 300 GSM', 'Kraft board', 'Corrugated (E flute)'], 'paper'), F('colour', 'Colour', 'কালার', COLOUR, 'colour'),
       F('coating', 'Inside', 'ভেতর', ['Plain', 'Grease-proof coating', 'PE coated'], 'finishing'), F('window', 'Window', 'জানালা', ['No window', 'With window (PVC)'], 'finishing')]),
     P('gift-box', 'Gift Box / Rigid Box', 'গিফট বক্স', '🎁', 'Packaging', 'Box / Packaging / Carton', 'pcs', [100, 200, 500, 1000], [
       F('type', 'Style', 'ধরন', ['Lid & base', 'Magnetic flap', 'Drawer (sliding)', 'Book style']),
-      F('size', 'Size', 'সাইজ', ['Small', 'Medium', 'Large'], 'size', { hint: 'or type L × W × H' }),
+      F('size', 'Size', 'সাইজ', ['Small 6 × 4 × 2 in', 'Medium 8 × 6 × 3 in', 'Large 12 × 9 × 4 in'], 'size', { hint: 'or type L × W × H' }),
       F('paper', 'Board', 'বোর্ড', ['Grey board 2 mm + art paper wrap', 'Grey board 3 mm + art paper wrap', 'Kraft wrap', 'Texture paper wrap'], 'paper'),
       F('lamination', 'Finish', 'ফিনিশ', LAM, 'finishing'), F('foil', 'Foil / special', 'ফয়েল', FOIL, 'finishing'), F('insert', 'Inside', 'ভেতর', ['No insert', 'Foam insert', 'Velvet insert', 'Paper insert'], 'finishing')]),
     P('label', 'Product Label / Barcode Sticker', 'লেবেল / বারকোড স্টিকার', '🏷', 'Packaging', 'Poster / Leaflet / Brochure', 'pcs', [1000, 5000, 10000, 50000], [
@@ -288,12 +288,12 @@
     box: { t: [[1000, 12], [2000, 8], [5000, 5.5], [10000, 4.5], [20000, 3.8]], s: 2000, pct: { 'size=2.5 × 1 × 4.5 in (strip medicine)': -35, 'size=3 × 1.5 × 5 in (medicine)': -15, 'size=6 × 3 × 8 in (large)': 80, 'style=Crash-lock bottom': 10, 'style=Sleeve': -20, 'paper=Duplex board 250 GSM': -10, 'paper=Duplex board 350 GSM': 10, 'paper=Duplex board 400 GSM': 20, 'paper=Art card 300 GSM': 15, 'paper=Kraft board': 10, 'paper=Corrugated (3 ply)': 40,
       'colour=1 colour': -30, 'colour=2 colour': -20 },
       a: { 'lamination=Matt lamination': 1.5, 'lamination=Glossy lamination': 1.5, 'lamination=Velvet lamination': 3, 'lamination=Spot UV': 1, 'lamination=UV coating': 0.6, 'window=With window (PVC)': 1.2, 'pasting=Die-cut only (flat)': -0.8 } },
-    carton: { t: [[100, 85], [200, 70], [500, 55], [1000, 45], [2000, 40]], pct: { 'size=Small (up to 10 in)': -40, 'size=Large (18–24 in)': 70, 'paper=5 ply': 45, 'paper=7 ply': 90, 'colour=2 colour': 8, 'colour=No print': -10 } },
+    carton: { t: [[100, 85], [200, 70], [500, 55], [1000, 45], [2000, 40]], pct: { 'size=Small 10 × 8 × 6 in': -40, 'size=Large 22 × 16 × 14 in': 70, 'paper=5 ply': 45, 'paper=7 ply': 90, 'colour=2 colour': 8, 'colour=No print': -10 } },
     'paper-bag': { t: [[200, 45], [500, 30], [1000, 22], [2000, 18], [5000, 15]], pct: { 'size=Small (8 × 10 × 3 in)': -30, 'size=Large (14 × 18 × 5 in)': 55, 'size=Bottle bag (4 × 14 × 4 in)': -35, 'paper=Kraft (brown) 150 GSM': 10, 'paper=White kraft 120 GSM': 15, 'paper=Art card 210 GSM': 35, 'paper=Art card 250 GSM': 50, 'colour=1 colour': -15, 'colour=2 colour': -10 },
       a: { 'lamination=Matt lamination': 4, 'lamination=Glossy lamination': 4, 'handle=Twisted paper handle': -2, 'handle=Ribbon handle': 3, 'handle=Die-cut handle': -4, 'handle=No handle': -5 } },
-    'food-box': { t: [[500, 12], [1000, 8], [2000, 6], [5000, 4.5]], s: 1500, pct: { 'size=Small': -30, 'size=Large': 60, 'size=8 in pizza': 50, 'size=10 in pizza': 90, 'size=12 in pizza': 140, 'paper=Kraft board': 5, 'paper=Corrugated (E flute)': 60, 'colour=1 colour': -25, 'colour=2 colour': -15 },
+    'food-box': { t: [[500, 12], [1000, 8], [2000, 6], [5000, 4.5]], s: 1500, pct: { 'size=Small 4 × 4 × 3 in': -30, 'size=Large 8 × 8 × 3.5 in': 60, 'size=8 in pizza (8 × 8 × 1.5 in)': 50, 'size=10 in pizza (10 × 10 × 1.5 in)': 90, 'size=12 in pizza (12 × 12 × 1.75 in)': 140, 'paper=Kraft board': 5, 'paper=Corrugated (E flute)': 60, 'colour=1 colour': -25, 'colour=2 colour': -15 },
       a: { 'coating=Grease-proof coating': 0.8, 'coating=PE coated': 1.2, 'window=With window (PVC)': 1 } },
-    'gift-box': { t: [[100, 220], [200, 180], [500, 140], [1000, 120]], pct: { 'type=Magnetic flap': 60, 'type=Drawer (sliding)': 35, 'type=Book style': 45, 'size=Small': -35, 'size=Large': 60, 'paper=Grey board 3 mm + art paper wrap': 15, 'paper=Kraft wrap': -5, 'paper=Texture paper wrap': 15 },
+    'gift-box': { t: [[100, 220], [200, 180], [500, 140], [1000, 120]], pct: { 'type=Magnetic flap': 60, 'type=Drawer (sliding)': 35, 'type=Book style': 45, 'size=Small 6 × 4 × 2 in': -35, 'size=Large 12 × 9 × 4 in': 60, 'paper=Grey board 3 mm + art paper wrap': 15, 'paper=Kraft wrap': -5, 'paper=Texture paper wrap': 15 },
       a: { 'lamination=Matt lamination': 6, 'lamination=Glossy lamination': 6, 'lamination=Velvet lamination': 10, 'lamination=Spot UV': 8, 'foil=Gold foil': 10, 'foil=Silver foil': 10, 'foil=Emboss': 8, 'insert=Foam insert': 25, 'insert=Velvet insert': 45, 'insert=Paper insert': 8 } },
     label: { t: [[1000, 1.2], [5000, 0.6], [10000, 0.45], [50000, 0.3]], pct: { 'size=1 × 1 in': -55, 'size=2 × 1 in': -40, 'size=3 × 2 in': 40, 'size=4 × 3 in': 110, 'size=4 × 6 in': 220, 'paper=Chromo paper': -5, 'paper=Vinyl (water-proof)': 70, 'paper=Transparent': 80, 'paper=Thermal paper': -20, 'paper=Silver / gold sticker': 100, 'colour=1 colour': -30, 'colour=2 colour': -20 },
       a: { 'form=Die-cut pieces': 0.1, 'numbering=Serial / barcode numbering': 0.1 } },
