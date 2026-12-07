@@ -16,7 +16,7 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  ok('Every product has a starting price', PCAT.CATALOG.every(p=>PCAT.priceOf(p,PCAT.defaults(p),p.qtys[0])>0 && p.price_src==='market'));
  const vcp=PCAT.CATALOG.find(p=>p.key==='visiting-card'), pp=PCAT.priceParts(vcp,{...PCAT.defaults(vcp),sides:'Two side',lamination:'Matt lamination'},500);
  ok('Card 500 pcs two side + matt: 1.20 + 40% + 0.40 = 2.08, with the steps shown', pp.unit===2.08 && pp.parts.length===3, JSON.stringify(pp));
- ok('6-page wall calendar, 500 pcs ≈ ৳90 (Bangladesh market ৳80–90)', PCAT.priceOf(PCAT.CATALOG.find(p=>p.key==='wall-calendar'),{...PCAT.defaults(PCAT.CATALOG.find(p=>p.key==='wall-calendar')),pages:6},500)===90);
+ ok('6-page wall calendar (tin binding), 500 pcs ≈ ৳88 (Bangladesh market ৳80–90)', PCAT.priceOf(PCAT.CATALOG.find(p=>p.key==='wall-calendar'),{...PCAT.defaults(PCAT.CATALOG.find(p=>p.key==='wall-calendar')),pages:6},500)===88);
  ok('Product with no prices → 0 (staff types it)', PCAT.priceOf({fields:[],price:{tiers:[{q:1,p:0}]}},{},10)===0);
  const old=PCAT.merge([{...vcp,price:{tiers:[{q:100,p:0}],add:{},page:0,setup:0}}],PCAT.CATALOG.map(p=>p.key));
  ok('A list saved before starting prices gets them; own prices untouched', old[0].price.tiers[0].p===3 && PCAT.merge([{...vcp,price:{tiers:[{q:100,p:5}]}}],PCAT.CATALOG.map(p=>p.key))[0].price.tiers[0].p===5);
@@ -25,15 +25,35 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  const K=require('../public/js/press-cost.js');
  const pr=PCAT.CATALOG.find(p=>p.key==='prescription'), prs={...PCAT.defaults(pr),size:'6 × 9 in',colour:'1 colour'};
  const px=K.fromProduct(pr,prs,50,PCAT.toItem(pr,prs)), pc=K.calc(px);
- ok('Pad: 6 × 9 in, 50 sheets × 50 pads, 1 colour → 1 plate, pad gum, cost per pad shown', px.w===6 && px.sheets_per_unit===50 && pc.sheet.plates===1 && px.units.includes('Pad (gum)') && pc.cost_unit>0 && pc.price_unit>pc.cost_unit, JSON.stringify({x:px,r:pc.lines}));
- ok('Paper by weight: sheet area × GSM × ৳/kg', Math.abs(pc.lines[0].v - pc.sheet.sheets*(22*0.0254)*(28*0.0254)*0.07*125) < 1, JSON.stringify(pc.lines[0]));
+ const P0=px.parts[0];
+ ok('Pad: 6 × 9 in, 50 sheets × 50 pads, 1 colour → 1 plate, pad gum, cost per pad shown', P0.w===6 && P0.spu===50 && pc.parts[0].sheet.plates===1 && px.units.includes('Pad (gum)') && pc.cost_unit>0 && pc.price_unit>pc.cost_unit, JSON.stringify({x:px,r:pc.lines}));
+ const S0=pc.parts[0].sheet;
+ ok('Paper by weight: sheet area × GSM × ৳/kg', Math.abs(pc.lines[0].v - S0.sheets*(S0.w*0.0254)*(S0.h*0.0254)*0.07*125) < 1, JSON.stringify(pc.lines[0]));
  ok('Price = cost × (1 + profit %) per pad, total cost includes overhead', Math.abs(pc.cost - pc.direct*1.1) < 0.02 && Math.abs(pc.price_unit - Math.ceil(pc.cost*1.25/50*100)/100) < 0.011);
- ok('Size text: A4 / mm / box L×W×H', K.parseSize('A4 (8.27 × 11.69 in)').w===8.27 && Math.abs(K.parseSize('150 × 210 mm').w-5.91)<0.01 && K.fromProduct(PCAT.CATALOG.find(p=>p.key==='box'),{size:'4 × 2 × 6 in'},1000).w===12.75);
+ ok('Size text: A4 / mm / box L×W×H', K.parseSize('A4 (8.27 × 11.69 in)').w===8.27 && Math.abs(K.parseSize('150 × 210 mm').w-5.91)<0.01 && K.fromProduct(PCAT.CATALOG.find(p=>p.key==='box'),{size:'4 × 2 × 6 in'},1000).parts[0].w===12.75);
  const wc=PCAT.CATALOG.find(p=>p.key==='wall-calendar'), wcs={...PCAT.defaults(wc),pages:6};
  const wr=K.calc(K.fromProduct(wc,wcs,500,PCAT.toItem(wc,wcs)));
- ok('Demy calendar prints on a demy sheet, 6 designs × 4 colour = 24 plates', wr.sheet.name==='Demy' && wr.sheet.plates===24, JSON.stringify(wr.sheet));
+ ok('Demy calendar prints on a demy sheet, 6 pages × 4 colour = 24 plates', wr.parts[0].sheet.name==='Demy' && wr.parts[0].sheet.plates===24, JSON.stringify(wr.parts[0].sheet));
  const vc0=PCAT.CATALOG.find(p=>p.key==='visiting-card');
  ok('"No foil" / "Standard" size are not counted as extras', K.fromProduct(vc0,PCAT.defaults(vc0),1000,PCAT.toItem(vc0,PCAT.defaults(vc0))).units.length===0);
+ // cutting layout
+ const Lc=K.layout(3.2,2,18,23,0.25,0.4), La=K.layout(5.83,8.27,18,23,0.25,0.4), Lm=K.layout(8.27,11.69,23,36,0.25,0.4);
+ ok('Cutting layout: 50 cards on a demy sheet, 6 A5 on demy, every piece inside the sheet below the gripper', Lc.n===50 && La.n===6 && [Lc,La,Lm].every(L=>L.rects.every(r=>r.x>=0&&r.y>=0.4-1e-9&&r.x+r.w<=L.sw+1e-9&&r.y+r.h<=L.sh+1e-9)), `${Lc.n} ${La.n} ${Lm.n}`);
+ ok('Mixed (turned) layout fills the leftover strip', Lm.n>=6 && Lm.rects.some(r=>r.rot)!==Lm.rects.every(r=>r.rot), Lm.n);
+ // spiral vs wire-o
+ const wo=K.fromProduct(wc,{...wcs,binding:'Wire-O binding (metal double loop)'},500), spx=K.fromProduct(wc,{...wcs,binding:'Spiral binding (plastic coil)'},500);
+ ok('Spiral and Wire-O are separate, Wire-O costs more', wo.units.includes('Wire-O (metal)') && !wo.units.includes('Spiral (plastic coil)') && spx.units.includes('Spiral (plastic coil)') && !spx.units.includes('Wire-O (metal)') && K.calc(wo).cost>K.calc(spx).cost);
+ ok('Catalog: Spiral and Wire-O are two choices everywhere, no combined option left', PCAT.CATALOG.every(p=>p.fields.every(f=>!(f.opts||[]).some(o=>/spiral \/ wire-o/i.test(o)))) && PCAT.CATALOG.some(p=>p.fields.some(f=>(f.opts||[]).some(o=>/^Wire-O/.test(o)))));
+ // calendar top page + back board
+ const cw=K.fromProduct(wc,{...PCAT.defaults(wc),pages:13,cover:'Art card 300 GSM cover, laminated',back:'Grey board back'},1000), cwr=K.calc(cw);
+ ok('13-page calendar with card top page: 12 month pages on art paper + cover on 300 GSM card (laminated) + grey board back', cw.parts.length===3 && cw.parts[0].spu===12 && cw.parts[0].gsm<200 && cw.parts[1].paper==='Art card' && cw.parts[1].gsm===300 && cw.parts[1].lam==='Matt' && cw.parts[2].paper==='Grey board' && cw.parts[2].cf===0 && cwr.ok, JSON.stringify(cw.parts.map(p=>[p.name,p.paper,p.gsm])));
+ ok('Back board needs no plates; each part shows its own sheet and count', cwr.parts[2].sheet.plates===0 && cwr.parts.every(p=>p.sheet.ups>=1 && p.sheet.sheets>0));
+ const cs=K.calc(K.fromProduct(wc,{...PCAT.defaults(wc),pages:13,cover:'Same paper as pages'},1000));
+ ok('"Same paper" cover → one part of 13 pages, cheaper than a card cover + board', cs.parts.length===1 && cs.cost<cwr.cost);
+ ok('Calendar price list: card top page / back board add to the price', PCAT.priceOf(wc,{...PCAT.defaults(wc),cover:'Art card 300 GSM cover'},500)>PCAT.priceOf(wc,PCAT.defaults(wc),500));
+ const dy=PCAT.CATALOG.find(p=>p.key==='diary'), dx=K.fromProduct(dy,{...PCAT.defaults(dy),pages:300},1000);
+ ok('Diary = inner pages + printed cover (open size with spine)', dx.parts.length===2 && dx.parts[1].w>2*dx.parts[0].w, JSON.stringify(dx.parts.map(p=>[p.name,p.w,p.h])));
+ ok('Custom sheet size is used when given', K.calc({qty:1000,parts:[K.mkPart({w:3.5,h:2,paper:'Art card',gsm:300,sheet_w:12,sheet_h:18})],fin:[],units:[]}).parts[0].sheet.name==='Custom 12 × 18');
  await c('POST','/api/login',{business:BIZ,username:'admin',password:'admin123'});
  let ps=(await c('GET','/api/press/settings')).d;
  ok('Settings send the catalog + Calendar steps', ps.catalog.length===PCAT.CATALOG.length && ps.templates.some(t=>t.name==='Calendar'));

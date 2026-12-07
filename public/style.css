@@ -626,3 +626,28 @@ body:has(.stickybar) .fab{display:none}
 @media(max-width:1100px){.pc-mini{display:flex;position:sticky;bottom:8px;z-index:25;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;box-shadow:var(--shadow-lg);margin-top:10px}
   .pc-mini small{display:block;font-size:11px;color:var(--muted);font-weight:700}.pc-mini b{font-size:17px}.pc-mini .sell b{color:var(--ok)}}
 body:has(.pc-mini) .fab{display:none}
+
+/* cost calculator v2 — parts + cutting diagram */
+.pc-part{border:1px solid var(--line,#e3e6ea);border-radius:12px;padding:10px;margin:10px 0;background:var(--card,#fff)}
+.pc-ph{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.pc-ph .inp{flex:1;font-weight:700;font-size:15px;border:0;border-bottom:1px dashed var(--line,#ccd);background:transparent;padding:4px 2px}
+.pc-pg{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px;align-items:start}
+.pc-dia{background:var(--bg,#f6f7f9);border-radius:10px;padding:8px;text-align:center;min-width:0}
+.pc-svg{max-width:100%;height:auto}
+.pc-svg .sheet{fill:#fff;stroke:#7a8594;stroke-width:1.2}
+.pc-svg .wl{stroke:#c9ced6;stroke-width:1.5}
+.pc-svg .grip{fill:#f6c8c8;opacity:.8}
+.pc-svg .nr{fill:#d6e8ff;stroke:#2f6fd0;stroke-width:.8}
+.pc-svg .rt{fill:#d8f3df;stroke:#1f9d55;stroke-width:.8}
+.pc-svg text{font-size:8px;fill:#334;text-anchor:middle;font-family:inherit}
+.pc-svg .dim{font-size:9.5px;fill:#556}
+.pc-cnt{font-size:12.5px;line-height:1.5;margin-top:4px}
+.pc-alt{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin-top:6px}
+.pc-alt .chip{font-size:11px;padding:3px 7px}
+.pc-print-parts{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.pc-pp{border:1px solid #ccc;border-radius:6px;padding:6px;width:200px;font-size:11px}
+@media (max-width:760px){.pc-pg{grid-template-columns:minmax(0,1fr)}.pc-dia{order:-1}}
+.pc-pg .form.f4{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}
+.pc-pg .form .field.span2{grid-column:1/-1}
+.pc-pg select{min-width:0;width:100%}
+.pc-pg .pc-wh select{flex:1;min-width:70px}

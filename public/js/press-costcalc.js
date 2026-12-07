@@ -16,7 +16,7 @@ const PC = {
     if (r.overhead) o.other = Math.round(((o.other || 0) + r.overhead) * 100) / 100;
     return o;
   },
-  FIN: [['cutting', 'Cutting'], ['folding', 'Folding'], ['creasing', 'Creasing'], ['die_cut', 'Die cutting'], ['numbering', 'Numbering'], ['perforation', 'Perforation'], ['pasting', 'Pasting']],
+  FIN: [['cutting', 'Cutting'], ['folding', 'Folding'], ['creasing', 'Creasing'], ['die_cut', 'Die cutting'], ['numbering', 'Numbering'], ['perforation', 'Perforation'], ['pasting', 'Pasting'], ['drilling', 'Hole drilling']],
 
   /** modal version — resolves to the chosen selling price per unit (or null) */
   open({ ps, p, specs, qty, item, unit }) {
@@ -28,6 +28,19 @@ const PC = {
     });
   },
 
+  /** cutting diagram: the sheet, the gripper strip, every piece (turned pieces in another colour) and the waste */
+  svg(sh, small) {
+    if (!sh || !sh.layout) return '';
+    const L = sh.layout, W = small ? 170 : 250, k = W / L.sw, H = L.sh * k;
+    const rects = L.rects.map((r, i) => `<rect x="${(r.x * k).toFixed(1)}" y="${(r.y * k).toFixed(1)}" width="${(r.w * k - 1).toFixed(1)}" height="${(r.h * k - 1).toFixed(1)}" rx="1.5" class="${r.rot ? 'rt' : 'nr'}"/>${!small && L.rects.length <= 60 ? `<text x="${((r.x + r.w / 2) * k).toFixed(1)}" y="${((r.y + r.h / 2) * k + 3).toFixed(1)}">${i + 1}</text>` : ''}`).join('');
+    return `<svg class="pc-svg" viewBox="-2 -14 ${W + 4} ${H + 30}" width="${W + 4}" height="${H + 30}" role="img" aria-label="Cutting layout">
+      <defs><pattern id="pcw" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" class="wl"/></pattern></defs>
+      <text x="${W / 2}" y="-4" class="dim">${L.sw} in</text>
+      <rect x="0" y="0" width="${W}" height="${H.toFixed(1)}" class="sheet"/><rect x="0" y="0" width="${W}" height="${H.toFixed(1)}" fill="url(#pcw)" opacity=".5"/>
+      ${L.grip ? `<rect x="0" y="0" width="${W}" height="${(L.grip * k).toFixed(1)}" class="grip"/>` : ''}${rects}
+      <text x="${W / 2}" y="${(H + 12).toFixed(1)}" class="dim">${L.sh} in · ${sh.ups} pieces · ${L.used}% used</text></svg>`;
+  },
+
   /** the calculator itself, drawn into el */
   render(el, { ps, p, specs, qty, item, unit, useLabel, onUse }) {
     const R = PC.rates(ps);
@@ -35,45 +48,50 @@ const PC = {
     const u = unit || p?.unit || item?.unit || 'pcs', u1 = u.replace(/s$/, '');
     const list = p ? PCAT.priceOf(p, specs || {}, qty) : 0;
     const papers = Object.keys(R.paper_kg);
-    if (!papers.includes(x.paper)) x.paper = 'Other';
-    const spuHelp = p?.pageField ? (/memo|prescription/.test(p.key) ? 'leaves per book × copies' : /calendar/.test(p.key) ? 'one sheet per page' : 'pages ÷ 2 (both sides printed)') : 'usually 1';
+    x.parts.forEach(pt => { if (!papers.includes(pt.paper)) pt.paper = 'Other'; });
+    const GSM = { 'Offset': [60, 70, 80, 100], 'Art paper': [100, 115, 130, 150, 170], 'Art card': [200, 250, 300, 350], 'Matt paper': [130, 150, 170], 'Bond': [70, 80, 100], 'Duplex board': [250, 300, 350, 400], 'Grey board': [800, 1200, 1500], 'Newsprint': [45, 48] };
+    const PRESET = { Cover: { name: 'Cover', paper: 'Art card', gsm: 300, cf: 4, lam: 'Matt', lam_sides: 1 }, 'Back board': { name: 'Back board', paper: 'Grey board', gsm: 1200, cf: 0 }, 'Insert page': { name: 'Insert page', paper: 'Art paper', gsm: 130, cf: 4 }, 'Sticker / label': { name: 'Sticker / label', paper: 'Sticker paper', gsm: 80, cf: 4 } };
     el.innerHTML = `<div class="pc-wrap"><div class="pc-in">
       ${x.notes.length ? `<div class="note">${x.notes.map(esc).join('<br>')}</div>` : ''}
-      <div class="pc-sec"><h4>1. The job <small>কাজ</small></h4><div class="form f4">
-        ${field(`Quantity (${esc(u)})`, `<input type="number" min="1" data-x="qty" value="${x.qty || ''}">`)}
-        ${field('Finished size W × H (inch)', `<div class="pc-wh"><input type="number" step="any" min="0" data-x="w" value="${x.w}" placeholder="W"><span>×</span><input type="number" step="any" min="0" data-x="h" value="${x.h}" placeholder="H"><span>in</span></div>`, 'span2', 'A4 = 8.27 × 11.69 · A5 = 5.83 × 8.27 · 1/8 demy = 5.5 × 8.75 · mm ÷ 25.4')}
-        ${field('Printed sheets per ' + esc(u1), `<input type="number" min="1" data-x="sheets_per_unit" value="${x.sheets_per_unit}">`, '', spuHelp)}
-        ${field('Paper', `<select data-x="paper">${papers.map(k => opt(k, `${k} — ৳${R.paper_kg[k]}/kg`, x.paper)).join('')}</select>`, 'span2')}
-        ${field('GSM', `<input type="number" min="30" data-x="gsm" value="${x.gsm}">`, '', 'paper thickness')}
-        ${field('Different designs', `<input type="number" min="1" data-x="forms" value="${x.forms}">`, '', 'each needs its own plates')}
-        ${field('Colours — front', `<select data-x="col_front">${[0, 1, 2, 4].map(c => opt(c, c ? `${c} colour` : 'none', x.col_front)).join('')}</select>`)}
-        ${field('Colours — back', `<select data-x="col_back">${[0, 1, 2, 4].map(c => opt(c, c ? `${c} colour` : 'not printed', x.col_back)).join('')}</select>`)}
-        ${field('Lamination / coating', `<select data-x="lam"><option value="">None</option>${Object.keys(R.lam_sqft).map(k => opt(k, k, x.lam)).join('')}</select>`)}
-        ${field('Laminated sides', `<select data-x="lam_sides">${[0, 1, 2].map(c => opt(c, c ? `${c} side` : '—', x.lam_sides)).join('')}</select>`)}
-      </div></div>
-      <div class="pc-sec"><h4>2. Finishing & extras <small>কাটিং, বাঁধাই — চাপ দিয়ে চালু / বন্ধ</small></h4>
+      <div class="pc-sec"><h4>1. Quantity <small>পরিমাণ</small></h4><div class="form f4">${field(`How many ${esc(u)}`, `<input type="number" min="1" data-q value="${x.qty || ''}">`)}</div></div>
+      <div class="pc-sec"><h4>2. Paper & printing — part by part <small>প্রতিটা অংশের কাগজ, সাইজ, কাটিং</small></h4><div id="pcparts"></div>
+        <div class="pb-chips mt"><span class="sub">Add a part:</span>${Object.keys(PRESET).map(k => `<button type="button" class="chip ghost" data-addpart="${esc(k)}">+ ${esc(k)}</button>`).join('')}</div></div>
+      <div class="pc-sec"><h4>3. Finishing & extras <small>কাটিং, বাঁধাই — চাপ দিয়ে চালু / বন্ধ</small></h4>
         <div class="pb-chips">${PC.FIN.map(([k, l]) => `<button type="button" class="chip ${x.fin.includes(k) ? 'on' : ''}" data-fin="${k}">${l}</button>`).join('')}</div>
         <div class="pb-chips mt">${Object.keys(R.per_unit).map(k => `<button type="button" class="chip ${x.units.includes(k) ? 'on' : ''}" data-unit="${esc(k)}">${esc(k)} <small>৳${R.per_unit[k]}</small></button>`).join('')}</div>
         <div class="form f4 mt">${field('Design charge (৳)', `<input type="number" min="0" data-x="design" value="">`)}${field('Transport / other (৳)', `<input type="number" min="0" data-x="other" value="">`)}${field('What is "other"?', `<input data-x="other_note" placeholder="e.g. delivery van">`, 'span2')}</div></div>
-      <div class="pc-sec"><h4>3. Sheet <small>কোন সাইজের কাগজে ছাপা — কম খরচেরটা নিজে বাছা হয়</small></h4><div class="pb-chips" id="pcsheets"></div></div>
-      <details class="pc-sec pc-rates"><summary>Rates used — change to your own (কাগজ ৳/কেজি, প্লেট, ছাপা, ল্যামিনেশন…)</summary><div id="pcrates"></div></details>
+      <details class="pc-sec pc-rates"><summary>Rates used — change to your own (কাগজ ৳/কেজি, শিটের সাইজ, প্লেট, ছাপা, ল্যামিনেশন…)</summary><div id="pcrates"></div></details>
     </div>
     <div class="pc-mini" id="pcmini"></div>
     <div class="pc-out" id="pcout"></div></div>`;
-    const sheetSel = { v: '' };
-    const read = () => {
-      $$('[data-x]', el).forEach(i => { const k = i.dataset.x; x[k] = ['paper', 'lam', 'other_note'].includes(k) ? i.value : +i.value || 0; });
-      x.fin = $$('[data-fin].on', el).map(b => b.dataset.fin); x.units = $$('[data-unit].on', el).map(b => b.dataset.unit); x.sheet = sheetSel.v;
-    };
+    let last = null;
+    const partHTML = (pt, i) => `<div class="pc-part" data-pi="${i}">
+      <div class="pc-ph"><input class="inp" data-pk="name" value="${esc(pt.name)}" title="Part name">${x.parts.length > 1 ? `<button type="button" class="btn xs ghost" data-rmpart="${i}" style="color:var(--danger)">✕ Remove</button>` : ''}</div>
+      <div class="pc-pg"><div class="form f4">
+        ${field('Finished size W × H (in)', `<div class="pc-wh"><input type="number" step="any" min="0" data-pk="w" value="${pt.w}" placeholder="W"><span>×</span><input type="number" step="any" min="0" data-pk="h" value="${pt.h}" placeholder="H"></div>`, 'span2', 'A4 8.27 × 11.69 · A5 5.83 × 8.27 · 1/8 demy 5.5 × 8.75 · mm ÷ 25.4')}
+        ${field('Paper / material', `<select data-pk="paper">${papers.map(k => opt(k, `${k} — ৳${R.paper_kg[k]}/kg`, pt.paper)).join('')}</select>`, 'span2')}
+        ${field('GSM', `<div class="pb-chips">${(GSM[pt.paper] || []).map(g => `<button type="button" class="chip ${+pt.gsm === g ? 'on' : ''}" data-gsm="${g}">${g}</button>`).join('')}<input type="number" min="30" data-pk="gsm" value="${pt.gsm}" style="width:80px"></div>`, 'span2', 'paper thickness — 70 thin offset · 130 art paper · 300 card')}
+        ${field('Sheet the press uses', `<select data-pk="sheet"><option value="">Auto — cheapest</option>${R.sheets.map(s => opt(s.name, `${s.name} (${s.w} × ${s.h} in)`, pt.sheet)).join('')}<option value="__c" ${+pt.sheet_w ? 'selected' : ''}>Custom size…</option></select>`, 'span2')}
+        ${+pt.sheet_w || pt.sheet === '__c' ? field('Custom sheet W × H (in)', `<div class="pc-wh"><input type="number" step="any" min="1" data-pk="sheet_w" value="${pt.sheet_w}" placeholder="W"><span>×</span><input type="number" step="any" min="1" data-pk="sheet_h" value="${pt.sheet_h}" placeholder="H"></div>`, 'span2', 'the paper size you buy / print on') : ''}
+        ${field(`Sheets in one ${esc(u1)}`, `<input type="number" min="1" data-pk="spu" value="${pt.spu}">`, '', 'pages ÷ 2 if both sides printed')}
+        ${field('Pages are…', `<select data-pk="mode">${opt('same', 'Same design repeated', pt.mode)}${opt('pages', 'Every page different', pt.mode)}</select>`, '', pt.mode === 'pages' ? 'calendar / dated diary / book' : 'pad, card, leaflet')}
+        ${pt.mode === 'pages' ? '' : field('Different designs', `<input type="number" min="1" data-pk="forms" value="${pt.forms}">`, '', 'each needs its own plates')}
+        ${field('Colours front / back', `<div class="pc-wh"><select data-pk="cf">${[0, 1, 2, 4].map(c => opt(c, c ? `${c} col` : 'none', pt.cf)).join('')}</select><span>/</span><select data-pk="cb">${[0, 1, 2, 4].map(c => opt(c, c ? `${c} col` : 'none', pt.cb)).join('')}</select></div>`)}
+        ${field('Lamination', `<div class="pc-wh"><select data-pk="lam"><option value="">None</option>${Object.keys(R.lam_sqft).map(k => opt(k, k, pt.lam)).join('')}</select><select data-pk="lam_sides">${[0, 1, 2].map(c => opt(c, c ? `${c} side` : '—', pt.lam_sides)).join('')}</select></div>`)}
+      </div><div class="pc-dia" data-dia="${i}"></div></div></div>`;
+    const drawParts = () => { $('#pcparts', el).innerHTML = x.parts.map(partHTML).join(''); };
     const out = () => {
-      read();
-      const r = PCOST.calc(x, R);
-      $('#pcsheets', el).innerHTML = r.options.length ? r.options.sort((a, b) => a.cost - b.cost).map((o, i) => `<button type="button" class="chip ${r.sheet?.name === o.name ? 'on' : ''}" data-sheet="${esc(o.name)}">${esc(o.name)} <small>${o.ups} per sheet${i === 0 ? ' · cheapest' : ''}</small></button>`).join('')
-        + (sheetSel.v ? `<button type="button" class="chip ghost" data-sheet="">↺ cheapest</button>` : '') : '<span class="sub">Enter the size first</span>';
-      const groups = [...new Set(r.lines.map(l => l.g))];
-      const loss = list > 0 && list < r.cost_unit;
+      const r = PCOST.calc(x, R); last = r;
+      r.parts.forEach((rp, i) => {
+        const d = $(`[data-dia="${i}"]`, el); if (!d) return;
+        d.innerHTML = rp.sheet ? `${PC.svg(rp.sheet)}<div class="pc-cnt"><b>${rp.sheet.ups} per ${esc(rp.sheet.name)} sheet</b> · ${qn(rp.sheet.sheets)} sheets (${r2(rp.sheet.sheets / 500)} ream)<br>${rp.sheet.forms > 1 ? `${rp.sheet.forms} designs · ` : ''}${rp.sheet.plates} plate${rp.sheet.plates === 1 ? '' : 's'}${rp.options.length > 1 ? `<div class="pc-alt">${rp.options.sort((a, b) => a.cost - b.cost).slice(0, 4).map(o => `<button type="button" class="chip ${o.name === rp.sheet.name ? 'on' : ''}" data-psheet="${i}" data-v="${esc(o.name)}">${esc(o.name)} <small>${o.ups} up · ${tk(o.cost)}</small></button>`).join('')}</div>` : ''}</div>`
+          : `<div class="pc-cnt sub">Enter the size to see how it is cut from the sheet</div>`;
+      });
+      const groups = [...new Set(r.lines.map(l => l.g))], loss = list > 0 && list < r.cost_unit;
+      $('#pcmini', el).innerHTML = `<div><small>Cost per ${esc(u1)}</small><b>${tk(r.cost_unit)}</b></div><div class="sell"><small>Sell at</small><b>${tk(r.price_unit)}</b></div><button type="button" class="btn sm" id="pcsee">See ↓</button>`;
+      $('#pcsee', el).onclick = () => $('#pcout', el).scrollIntoView({ behavior: 'smooth', block: 'start' });
       $('#pcout', el).innerHTML = `<div class="pc-card">
-        ${r.warn.length ? `<div class="note">${r.warn.map(esc).join(' · ')}</div>` : ''}
+        ${r.warn.length ? `<div class="note">${r.warn.map(esc).join('<br>')}</div>` : ''}
         <div class="pc-big"><div><small>Cost per ${esc(u1)}</small><b>${tk(r.cost_unit)}</b><span>total cost ${tk(r.cost)}</span></div>
           <div class="sell"><small>Sell at (per ${esc(u1)})</small><b>${tk(r.price_unit)}</b><span>${tk(r.total)} · profit ${tk(r.profit)}</span></div></div>
         <div class="pc-margin"><span>Profit</span>${[10, 15, 20, 25, 30, 40].map(v => `<button type="button" class="chip ${+x.margin_pct === v ? 'on' : ''}" data-mg="${v}">${v}%</button>`).join('')}<input type="number" min="0" step="any" id="pcmg" value="${x.margin_pct}" title="profit %">%</div>
@@ -84,8 +102,6 @@ const PC = {
         <div class="pc-acts">${onUse ? `<button class="btn green big" id="pcuse" ${r.price_unit > 0 ? '' : 'disabled'}>${ICON.check} ${esc(useLabel)} ${tk(r.price_unit)}</button>` : ''}
           ${!onUse && p ? `<button class="btn big" id="pcquote" ${r.price_unit > 0 ? '' : 'disabled'}>${ICON.doc} Make quotation at ${tk(r.price_unit)}</button>` : ''}
           <button class="btn ghost" id="pcprint">${ICON.print} Print cost sheet</button></div></div>`;
-      $('#pcmini', el).innerHTML = `<div><small>Cost per ${esc(u1)}</small><b>${tk(r.cost_unit)}</b></div><div class="sell"><small>Sell at</small><b>${tk(r.price_unit)}</b></div><button type="button" class="btn sm" id="pcsee">See ↓</button>`;
-      $('#pcsee', el).onclick = () => $('#pcout', el).scrollIntoView({ behavior: 'smooth', block: 'start' });
       $('#pcmg', el).oninput = e => { x.margin_pct = +e.target.value || 0; out(); };
       $('#pcoh', el).onchange = e => { x.overhead_pct = +e.target.value || 0; out(); };
       if ($('#pcuse', el)) $('#pcuse', el).onclick = () => onUse({ price: r.price_unit, est_cost: PC.est(r), cost: r.cost });
@@ -96,15 +112,34 @@ const PC = {
       $('#pcprint', el).onclick = () => printHTML(PC.sheet(p, item, x, r, u1), { size: 'A4' });
       $$('[data-mg]', el).forEach(b => b.onclick = () => { x.margin_pct = +b.dataset.mg; out(); });
     };
-    el.addEventListener('input', e => { if (e.target.dataset.x) out(); });
-    el.addEventListener('change', e => { if (e.target.dataset.x) out(); });
-    el.addEventListener('click', e => {
-      const f = e.target.closest('[data-fin],[data-unit]'), sh = e.target.closest('[data-sheet]');
-      if (f) { f.classList.toggle('on'); out(); }
-      if (sh) { sheetSel.v = sh.dataset.sheet; out(); }
+    const NUM = ['w', 'h', 'gsm', 'spu', 'forms', 'cf', 'cb', 'lam_sides', 'sheet_w', 'sheet_h'];
+    el.addEventListener('input', e => {
+      const t = e.target, pi = t.closest('[data-pi]');
+      if (t.matches('[data-q]')) { x.qty = +t.value || 0; out(); return; }
+      if (t.dataset.x) { x[t.dataset.x] = t.dataset.x === 'other_note' ? t.value : +t.value || 0; out(); return; }
+      if (pi && t.dataset.pk && t.tagName === 'INPUT') { const pt = x.parts[+pi.dataset.pi]; pt[t.dataset.pk] = NUM.includes(t.dataset.pk) ? +t.value || 0 : t.value; if (t.dataset.pk === 'gsm') $$('[data-gsm]', pi).forEach(b => b.classList.toggle('on', +b.dataset.gsm === pt.gsm)); out(); }
     });
-    PC.ratesEditor($('#pcrates', el), ps, R, () => { Object.assign(R, PC.rates(ps)); out(); });
-    out();
+    el.addEventListener('change', e => {
+      const t = e.target, pi = t.closest('[data-pi]');
+      if (pi && t.dataset.pk && t.tagName === 'SELECT') {
+        const pt = x.parts[+pi.dataset.pi], k = t.dataset.pk;
+        if (k === 'sheet') { if (t.value === '__c') { pt.sheet = '__c'; pt.sheet_w = pt.sheet_w || 20; pt.sheet_h = pt.sheet_h || 30; } else { pt.sheet = t.value; pt.sheet_w = ''; pt.sheet_h = ''; } drawParts(); out(); return; }
+        pt[k] = NUM.includes(k) ? +t.value || 0 : t.value;
+        if (k === 'paper') { const g = GSM[pt.paper]; if (g && !g.includes(+pt.gsm)) pt.gsm = g[Math.floor(g.length / 2)]; drawParts(); }
+        if (k === 'mode') drawParts();
+        out();
+      }
+    });
+    el.addEventListener('click', e => {
+      const f = e.target.closest('[data-fin],[data-unit]'), g = e.target.closest('[data-gsm]'), ps2 = e.target.closest('[data-psheet]'), ap = e.target.closest('[data-addpart]'), rm = e.target.closest('[data-rmpart]');
+      if (f) { f.classList.toggle('on'); x.fin = $$('[data-fin].on', el).map(b => b.dataset.fin); x.units = $$('[data-unit].on', el).map(b => b.dataset.unit); out(); }
+      if (g) { const pt = x.parts[+g.closest('[data-pi]').dataset.pi]; pt.gsm = +g.dataset.gsm; drawParts(); out(); }
+      if (ps2) { const pt = x.parts[+ps2.dataset.psheet]; pt.sheet = ps2.dataset.v; pt.sheet_w = ''; pt.sheet_h = ''; drawParts(); out(); }
+      if (ap) { const b0 = x.parts[0] || {}; x.parts.push(PCOST.mkPart({ w: b0.w, h: b0.h, ...PRESET[ap.dataset.addpart] })); drawParts(); out(); }
+      if (rm) { x.parts.splice(+rm.dataset.rmpart, 1); drawParts(); out(); }
+    });
+    PC.ratesEditor($('#pcrates', el), ps, R, () => { out(); });
+    drawParts(); out();
   },
 
   /** the business's own rates, saved for everyone */
@@ -126,8 +161,9 @@ const PC = {
   /** printable cost sheet (internal) */
   sheet(p, item, x, r, u1) {
     return `<div class="doc">${companyHeader('<div class="doc-title">JOB COST SHEET</div>')}
-      <div class="meta"><div><b>Product:</b> ${esc(p?.name || item?.product || '')}</div><div><b>Date:</b> ${fdate(App.today)}</div><div><b>Quantity:</b> ${qn(x.qty)}</div><div><b>Size:</b> ${x.w} × ${x.h} in</div>
-        <div><b>Paper:</b> ${esc(x.paper)} ${x.gsm} GSM</div><div><b>Colour:</b> ${x.col_front} + ${x.col_back}</div><div style="grid-column:1/-1"><b>Sheet:</b> ${esc(r.sheet?.name || '')} · ${r.sheet?.ups || ''} per sheet · ${qn(r.sheet?.sheets || 0)} sheets · ${r.sheet?.plates || 0} plates</div></div>
+      <div class="meta"><div><b>Product:</b> ${esc(p?.name || item?.product || '')}</div><div><b>Date:</b> ${fdate(App.today)}</div><div><b>Quantity:</b> ${qn(x.qty)}</div><div><b>Made of:</b> ${r.parts.length} part${r.parts.length > 1 ? 's' : ''}</div></div>
+      <div class="pc-print-parts">${r.parts.map((rp, i) => { const pt = x.parts[i]; return `<div class="pc-pp"><b>${esc(pt.name)}</b><div class="small">${pt.w} × ${pt.h} in · ${esc(pt.paper)} ${pt.gsm} GSM · ${pt.cf}+${pt.cb} colour${pt.lam ? ' · ' + esc(pt.lam) : ''}</div>
+        ${rp.sheet ? `${PC.svg(rp.sheet, true)}<div class="small">${rp.sheet.ups} per ${esc(rp.sheet.name)} sheet (${rp.sheet.w} × ${rp.sheet.h}) · ${qn(rp.sheet.sheets)} sheets · ${rp.sheet.plates} plates</div>` : ''}</div>`; }).join('')}</div>
       <table><thead><tr><th>Cost</th><th>Details</th><th class="n">৳</th></tr></thead><tbody>${r.lines.map(l => `<tr><td>${esc(l.g)}</td><td>${esc(l.label)}</td><td class="n">${nf2.format(l.v)}</td></tr>`).join('')}
         <tr><td>Overhead</td><td>${r.overhead_pct}%</td><td class="n">${nf2.format(r.overhead)}</td></tr></tbody></table>
       <div class="row" style="justify-content:flex-end;margin-top:10px"><div class="sum"><div><span>Total cost</span><span>${nf2.format(r.cost)}</span></div><div><span>Cost per ${esc(u1)}</span><span>${nf2.format(r.cost_unit)}</span></div>
