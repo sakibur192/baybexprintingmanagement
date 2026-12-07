@@ -14,12 +14,16 @@
   const RATES = {
     paper_kg: { 'Offset': 125, 'Art paper': 140, 'Art card': 150, 'Matt paper': 145, 'Matt card': 155, 'Bond': 170, 'Executive bond': 220, 'Cream paper': 130, 'Duplex board': 95,
       'Kraft': 115, 'Newsprint': 75, 'Carbonless (NCR)': 330, 'Texture card': 400, 'Sticker paper': 320, 'Chromo paper': 160, 'Grey board': 70, 'Food grade board': 120, 'Other': 150 },
-    /* parent sheets the press buys / prints on (inches) and the CTP plate each one needs */
-    sheets: [{ name: 'Demy', w: 18, h: 23, plate: 'Demy Plate' }, { name: 'Double demy', w: 23, h: 36, plate: 'Double Demy Plate' }, { name: '20 × 30', w: 20, h: 30, plate: 'Double Demy Plate' },
-      { name: '22 × 28', w: 22, h: 28, plate: 'Short Demy Plate' }, { name: '1/2 Demy', w: 11.5, h: 18, plate: 'Mini Plate' }, { name: '25 × 36 (Royal)', w: 25, h: 36, plate: 'Double Demy Plate' }],
+    /* sheets the press prints on (inches), the CTP plate each needs, and — for a cut size — the bigger sheet it is cut from */
+    sheets: [{ name: 'Demy', w: 18, h: 23, plate: 'Demy Plate', from: 'Double demy', cut: 2 }, { name: 'Double demy', w: 23, h: 36, plate: 'Double Demy Plate' }, { name: '20 × 30', w: 20, h: 30, plate: 'Double Demy Plate' },
+      { name: '22 × 28', w: 22, h: 28, plate: 'Short Demy Plate' }, { name: '1/2 Demy', w: 11.5, h: 18, plate: 'Mini Plate', from: 'Double demy', cut: 4 }, { name: '25 × 36 (Royal)', w: 25, h: 36, plate: 'Double Demy Plate' }],
+    /* paper price list: ৳ for ONE sheet of this paper, GSM and size (a ream = 500 sheets). Filled below from rough market prices — change to your shop's prices. */
+    paper_sheets: [],
     plate: { 'Mini Plate': 260, 'Short Demy Plate': 380, 'Demy Plate': 450, 'Double Demy Plate': 850 },
     print_per_1000: 300,      // ৳ per 1,000 impressions, per colour
-    min_per_plate: 400,       // smallest printing charge for one plate run
+    print_round: 1000,        // printing is charged in blocks: 100 → 1,000 · 1,200 → 2,000 · 2,300 → 3,000
+    min_per_plate: 0,         // smallest printing charge for one plate run (optional)
+    gang_run: 1000,           // gang printing: sheets in one shared run (each place on the sheet = this many pieces)
     make_ready: 30,           // spoiled sheets per plate while setting the machine
     wastage_pct: 3,           // extra sheets for cutting / binding spoilage
     bleed: 0.25,              // inches added to the finished size (⅛ in each side)
@@ -33,6 +37,28 @@
       'Ribbon': 2, 'Elastic band': 8, 'Envelope': 2.5, 'Stand': 15 },
     overhead_pct: 10, margin_pct: 25,
   };
+  /* starting paper price list, worked out from ৳/kg (rounded) — the shop replaces these with its own buying prices */
+  const SEED_PAPER = [['Offset', [60, 70, 80, 100], 'Double demy'], ['Art paper', [100, 115, 130, 150, 170], 'Double demy'], ['Matt paper', [130, 150], 'Double demy'], ['Bond', [80], 'Double demy'],
+    ['Newsprint', [48], 'Double demy'], ['Art card', [250, 300, 350], 'Double demy'], ['Art card', [300], '20 × 30'], ['Duplex board', [250, 300, 350, 400], '25 × 36 (Royal)'],
+    ['Food grade board', [300], '25 × 36 (Royal)'], ['Grey board', [1200], '25 × 36 (Royal)'], ['Kraft', [120], 'Double demy']];
+  for (const [paper, gsms, sheet] of SEED_PAPER) {
+    const sh = RATES.sheets.find(x => x.name === sheet);
+    for (const gsm of gsms) RATES.paper_sheets.push({ paper, gsm, w: sh.w, h: sh.h, price: Math.round((sh.w * 0.0254) * (sh.h * 0.0254) * gsm / 1000 * RATES.paper_kg[paper] * 2) / 2 });
+  }
+  /** flat (opened) die size of a box / bag from L × W × H and the style */
+  const BOX_STYLES = ['Reverse tuck end', 'Straight tuck end', 'Crash-lock bottom', 'Tray (open top)', 'Sleeve', 'Paper bag'];
+  function dieSize(L, W, H, style) {
+    L = +L || 0; W = +W || 0; H = +H || 0; style = style || 'Reverse tuck end';
+    if (!(L > 0 && W > 0 && H > 0)) return null;
+    const glue = 0.5, tuck = 0.5;
+    let w, h;
+    if (/crash/i.test(style)) { w = 2 * (L + W) + glue; h = H + W + tuck + 0.75 * W; }
+    else if (/tray/i.test(style)) { w = L + 2 * H + 1; h = W + 2 * H; }
+    else if (/sleeve/i.test(style)) { w = 2 * (W + H) + glue; h = L; }
+    else if (/bag/i.test(style)) { w = 2 * (L + W) + 1; h = H + 0.75 * W + 1.5; }
+    else { w = 2 * (L + W) + glue; h = H + 2 * (W + tuck); }   // tuck end: top + bottom closures
+    return { w: r2(w), h: r2(h) };
+  }
   const FIN_LABEL = { cutting: 'Cutting', folding: 'Folding', creasing: 'Creasing', die_cut: 'Die cutting', numbering: 'Numbering', perforation: 'Perforation', pasting: 'Pasting', drilling: 'Hole drilling' };
   const DEFAULT_GSM = { 'Art card': 300, 'Matt card': 300, 'Duplex board': 300, 'Grey board': 1200, 'Texture card': 300, 'Food grade board': 300 };
 
@@ -82,7 +108,7 @@
   }
 
   /* mode 'same' = the same design repeated (cards, pads, leaflets); 'pages' = every page different (calendar months, dated diary, book) → designs = pages ÷ pieces per sheet */
-  const mkPart = (o) => ({ name: 'Pages', w: '', h: '', paper: 'Art paper', gsm: 130, sheet: '', sheet_w: '', sheet_h: '', spu: 1, forms: 1, mode: 'same', cf: 4, cb: 0, lam: '', lam_sides: 0, ...o });
+  const mkPart = (o) => ({ name: 'Pages', w: '', h: '', paper: 'Art paper', gsm: 130, sheet: '', sheet_w: '', sheet_h: '', spu: 1, forms: 1, mode: 'same', cf: 4, cb: 0, lam: '', lam_sides: 0, gang: false, ...o });
 
   /**
    * Builds the calculator inputs from a catalog product + its choices, so the user only checks them.
@@ -95,10 +121,13 @@
     const k = p?.key || '';
     let sz = parseSize(item?.size || specs.size) || parseSize(Object.values(specs).join(' '));
     const dims = /(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)/.exec(item?.size || specs.size || '');
-    if (dims && /box|bag/.test(k)) {   // L × W × H → the flat printed (die-line) size
-      const [L, W, H] = [+dims[1], +dims[2], +dims[3]];
-      sz = /bag/.test(k) ? { w: r2(2 * (L + W) + 1), h: r2(H + W + 1.5) } : { w: r2(2 * (L + W) + 0.75), h: r2(H + 2 * W + 0.5) };
-      notes.push(`Flat (opened) size worked out from ${L} × ${W} × ${H}`);
+    let box = null;
+    if (/box|bag|carton/.test(k)) {   // L × W × H → the flat printed (die-line) size
+      const style = /bag/.test(k) ? 'Paper bag' : BOX_STYLES.find(st => String(specs.style || '').startsWith(st)) || 'Reverse tuck end';
+      box = { L: dims ? +dims[1] : '', W: dims ? +dims[2] : '', H: dims ? +dims[3] : '', style };
+      const d = dims ? dieSize(box.L, box.W, box.H, style) : null;
+      sz = d;
+      if (!d) notes.push('Type the box size L × W × H — the die (flat) size is worked out from it');
     }
     if (!sz) notes.push('Type the finished size (W × H) of each part — it decides how many fit on one sheet');
     const pp = parsePaper(item?.paper ? `${item.paper} ${item.gsm || ''} GSM` : specs.paper, item?.gsm);
@@ -108,6 +137,7 @@
     const lamOf = s => { const m = /(matt|glossy|velvet|thermal)\s*lamination|uv coating|spot uv|laminated/i.exec(s || ''); if (!m) return ''; if (/spot uv/i.test(m[0])) return 'Spot UV'; if (/uv coating/i.test(m[0])) return 'UV coating'; if (/laminated/i.test(m[0])) return 'Matt'; return m[1][0].toUpperCase() + m[1].slice(1).toLowerCase(); };
     const lam = lamOf([specs.lamination, specs.finish, specs.foil].join(' '));
     const base = { w: sz?.w || '', h: sz?.h || '', paper: pp.type, gsm: pp.gsm };
+    const gang = /visiting-card|hang-tag|greeting|^sticker$|^label$/.test(k) && (+qty || 0) <= 10000;   // small pieces are usually printed together with other jobs
     const parts = [];
     const cover = String(specs.cover || '');
     if (/calendar/.test(k)) {
@@ -135,7 +165,8 @@
       const copies = /triplicate/i.test(all) ? 3 : /duplicate/i.test(all) ? 2 : 1;
       parts.push(mkPart({ ...base, name: copies > 1 ? `Leaves (${pages} sets × ${copies} copies)` : `Leaves (${pages})`, spu: pages * copies, forms: copies, cf: front, cb: 0 }));
     } else {
-      parts.push(mkPart({ ...base, name: p?.name || item?.product || 'Job', spu: 1, forms: 1, cf: front, cb: twoSide ? front : 0, lam, lam_sides: lam ? (twoSide ? 2 : 1) : 0 }));
+      parts.push(mkPart({ ...base, name: p?.name || item?.product || 'Job', spu: 1, forms: 1, cf: front, cb: twoSide ? front : 0, lam, lam_sides: lam ? (twoSide ? 2 : 1) : 0, gang, ...(box ? { box } : {}) }));
+      if (gang) notes.push('Gang printing: your job shares the sheet and plates with other jobs, so it pays only for its places on the sheet (normal for cards). Turn it off for a job printed alone.');
     }
     const fin = ['cutting'];
     if (/fold/i.test(all)) fin.push('folding');
@@ -144,6 +175,8 @@
     if (/perforat/i.test(all) && !/no stub/i.test(all)) fin.push('perforation');
     if (/pasting/i.test(all)) fin.push('pasting');
     if (/box|bag|folder/.test(k)) fin.push('creasing');
+    if (box && !fin.includes('die_cut')) fin.push('die_cut');
+    if (box && /pasting/i.test(all) && !fin.includes('pasting')) fin.push('pasting');
     if (/hook|hole only|hole \+|wire-o|spiral|comb/i.test(all)) fin.push('drilling');
     const units = [];
     const add = (re, key) => { if (re.test(all) && !units.includes(key)) units.push(key); };
@@ -159,35 +192,58 @@
     return { qty: +qty || 0, parts, fin, units, design: 0, other: 0, notes };
   }
 
+  const SHEET_PLATE = (w, h) => (w * h > 650 ? 'Double Demy Plate' : w * h > 450 ? 'Short Demy Plate' : w * h > 300 ? 'Demy Plate' : 'Mini Plate');
+  const same = (a, b) => Math.abs(a - b) < 0.05;
+  /** ৳ for one printing sheet: from the paper price list (that size, or the bigger sheet it is cut from), else by weight */
+  function sheetPrice(paper, gsm, s, R) {
+    const list = R.paper_sheets || [], fits = (row, w, h) => row.paper === paper && +row.gsm === +gsm && ((same(row.w, w) && same(row.h, h)) || (same(row.w, h) && same(row.h, w)));
+    const own = list.find(row => fits(row, s.w, s.h));
+    if (own) return { v: +own.price, how: `price list: ৳${+own.price} a sheet` };
+    const parent = s.from && (R.sheets || []).find(x => x.name === s.from);
+    if (parent && +s.cut > 0) { const pr = list.find(row => fits(row, parent.w, parent.h)); if (pr) return { v: +pr.price / +s.cut, how: `${parent.name} ৳${+pr.price} ÷ ${s.cut}` }; }
+    const kg = +(R.paper_kg[paper] ?? R.paper_kg.Other ?? 150);
+    return { v: (s.w * 0.0254) * (s.h * 0.0254) * gsm / 1000 * kg, how: `by weight at ৳${kg}/kg — not in your paper price list`, est: true };
+  }
+  /** impressions charged in blocks (100 → 1,000 · 1,200 → 2,000) */
+  const roundRun = (n, R) => { const b = +R.print_round || 0; return b > 0 ? Math.ceil(n / b) * b : n; };
+
   /** one part: choose the sheet (cheapest, the one asked for, or a custom size) and work out paper, plates, printing, lamination */
   function partCost(pt, qty, R) {
     const w = +pt.w || 0, h = +pt.h || 0, spu = Math.max(1, +pt.spu || 1), forms = Math.max(1, +pt.forms || 1);
-    const cf = Math.max(0, +pt.cf || 0), cb = Math.max(0, +pt.cb || 0), gsm = +pt.gsm || 80, kg = +(R.paper_kg[pt.paper] ?? R.paper_kg.Other ?? 150);
+    const cf = Math.max(0, +pt.cf || 0), cb = Math.max(0, +pt.cb || 0), gsm = +pt.gsm || 80, col = cf + cb;
     let sheets = (R.sheets || []).slice();
-    if (+pt.sheet_w > 0 && +pt.sheet_h > 0) sheets = [{ name: `Custom ${+pt.sheet_w} × ${+pt.sheet_h}`, w: +pt.sheet_w, h: +pt.sheet_h, plate: pt.plate || (pt.sheet_w * pt.sheet_h > 450 ? 'Double Demy Plate' : pt.sheet_w * pt.sheet_h > 300 ? 'Demy Plate' : 'Mini Plate'), custom: true }];
+    if (+pt.sheet_w > 0 && +pt.sheet_h > 0) sheets = [{ name: `Custom ${+pt.sheet_w} × ${+pt.sheet_h}`, w: +pt.sheet_w, h: +pt.sheet_h, plate: pt.plate || SHEET_PLATE(+pt.sheet_w, +pt.sheet_h), custom: true }];
     const tries = sheets.map(s => {
-      const L = w && h ? layout(w, h, s.w, s.h, +R.bleed || 0, +R.gripper || 0) : { n: 0 };
+      const L = w && h ? layout(w, h, Math.max(s.w, s.h), Math.min(s.w, s.h), +R.bleed || 0, +R.gripper || 0) : { n: 0 };
       if (!L.n) return null;
       const fm = pt.mode === 'pages' ? Math.ceil(spu / L.n) : forms;   // every page different → one plate set per sheet of pages
-      const plates = fm * (cf + cb), print = pt.mode === 'pages' ? qty * fm : Math.ceil(qty * spu / L.n);
-      const total = Math.ceil(print * (1 + (+R.wastage_pct || 0) / 100) + plates * (+R.make_ready || 0));
-      const perSheet = (s.w * 0.0254) * (s.h * 0.0254) * gsm / 1000 * kg, plateRate = +(R.plate[s.plate] ?? 0);
-      return { s, L, fm, plates, print, total, perSheet, paper: total * perSheet, plateCost: plates * plateRate, plateRate };
+      const plates = fm * col, sp = sheetPrice(pt.paper, gsm, s, R), plateRate = +(R.plate[s.plate] ?? 0);
+      let run, share = 1, slots = 0;
+      if (pt.gang && pt.mode !== 'pages') {          // shares the sheet with other jobs: pays only for its places
+        run = Math.max(1, +R.gang_run || 1000); slots = Math.ceil(qty * spu / run);
+        if (slots < L.n) share = slots / L.n; else run = Math.ceil(qty * spu / L.n);
+      } else run = pt.mode === 'pages' ? qty : Math.ceil(qty * spu / L.n / fm);   // sheets through the press for each design
+      const net = run * fm, total = Math.ceil(net * (1 + (+R.wastage_pct || 0) / 100) + plates * (+R.make_ready || 0));
+      const imps = fm * col * roundRun(run, R);
+      const printCost = Math.max(imps / 1000 * (+R.print_per_1000 || 0), plates * (+R.min_per_plate || 0));
+      return { s, L, fm, plates, run, net, total, share, slots, sp, imps, printCost, paper: total * sp.v * share, plateCost: plates * plateRate * share, plateRate };
     }).filter(Boolean);
-    const pick = tries.find(t => t.s.name === pt.sheet) || tries.slice().sort((a, b) => a.paper + a.plateCost - (b.paper + b.plateCost))[0];
+    const score = t => t.paper + t.plateCost + t.printCost * t.share;
+    const pick = tries.find(t => t.s.name === pt.sheet) || tries.slice().sort((a, b) => (a.sp.est ? 1 : 0) - (b.sp.est ? 1 : 0) || score(a) - score(b))[0];   // a sheet with your own paper price first
     const lines = [];
-    if (!pick) return { pick: null, lines, options: [], cost: 0 };
-    lines.push({ g: 'Paper', label: `${pt.name}: ${pt.paper} ${gsm} GSM — ${pick.total.toLocaleString('en-IN')} sheets of ${pick.s.name} (${pick.L.n} per sheet, ${r2(pick.total / 500)} ream) @ ৳${r2(pick.perSheet)}`, v: pick.paper });
+    if (!pick) return { pick: null, lines, options: [] };
+    const g = pick.share < 1, sh = g ? ` × your share ${pick.slots}/${pick.L.n}` : '';
+    const parent = pick.s.from && !pick.sp.est && pick.sp.how.includes('÷') ? ` (cut from ${Math.ceil(pick.total / pick.s.cut).toLocaleString('en-IN')} ${pick.s.from})` : '';
+    lines.push({ g: 'Paper', label: `${pt.name}: ${pt.paper} ${gsm} GSM — ${pick.total.toLocaleString('en-IN')} ${pick.s.name} sheets${parent} @ ৳${r2(pick.sp.v)} (${pick.sp.how})${sh}`, v: pick.paper, est: pick.sp.est });
     if (pick.plates) {
-      lines.push({ g: 'Plates', label: `${pt.name}: ${pick.plates} ${pick.s.plate}${pick.plates > 1 ? 's' : ''} (${pick.fm} design${pick.fm > 1 ? 's' : ''} × ${cf + cb} colour) @ ৳${pick.plateRate}`, v: pick.plateCost });
-      const imps = pick.print * (cf + cb);
-      lines.push({ g: 'Printing', label: `${pt.name}: ${imps.toLocaleString('en-IN')} impressions @ ৳${R.print_per_1000}/1,000 (min ৳${R.min_per_plate} a plate)`, v: Math.max(imps / 1000 * (+R.print_per_1000 || 0), pick.plates * (+R.min_per_plate || 0)) });
+      lines.push({ g: 'Plates', label: `${pt.name}: ${pick.plates} ${pick.s.plate}${pick.plates > 1 ? 's' : ''} (${pick.fm} design${pick.fm > 1 ? 's' : ''} × ${cb ? `${cf}+${cb}` : col} colour) @ ৳${pick.plateRate}${sh}`, v: pick.plateCost });
+      lines.push({ g: 'Printing', label: `${pt.name}: ${pick.run.toLocaleString('en-IN')} sheets → charged as ${roundRun(pick.run, R).toLocaleString('en-IN')} × ${pick.fm * col} plate${pick.fm * col > 1 ? 's' : ''} @ ৳${R.print_per_1000}/1,000${sh}`, v: pick.printCost * pick.share });
     }
     if (pt.lam && +pt.lam_sides) {
-      const rate = +(R.lam_sqft[pt.lam] ?? 0), sqft = pick.print * (pick.s.w * pick.s.h / 144) * +pt.lam_sides;
+      const rate = +(R.lam_sqft[pt.lam] ?? 0), sqft = pick.net * (pick.s.w * pick.s.h / 144) * +pt.lam_sides * pick.share;
       lines.push({ g: 'Lamination', label: `${pt.name}: ${pt.lam}, ${pt.lam_sides} side — ${Math.round(sqft).toLocaleString('en-IN')} sq ft @ ৳${rate}${pt.lam === 'Spot UV' ? ` + screen ৳${R.spot_uv_setup}` : ''}`, v: sqft * rate + (pt.lam === 'Spot UV' ? +R.spot_uv_setup || 0 : 0) });
     }
-    return { pick, lines, options: tries.map(t => ({ name: t.s.name, ups: t.L.n, cost: r2(t.paper + t.plateCost), w: t.s.w, h: t.s.h })), sheets_printed: pick.print };
+    return { pick, lines, options: tries.map(t => ({ name: t.s.name, ups: t.L.n, cost: r2(score(t)), w: t.s.w, h: t.s.h })), sheets_printed: pick.net * pick.share };
   }
 
   /** the cost of a job. x = inputs (see fromProduct), R = rates (missing ones fall back to RATES) */
@@ -206,10 +262,10 @@
     if (qty > 0 && parts.some(p => p.pick)) {
       for (const f of x.fin || []) {
         const rate = +(R.per_1000_sheets[f] ?? 0); if (!rate) continue;
-        const base = f === 'numbering' || f === 'perforation' ? qty * (+x.parts?.[0]?.spu || 1) : f === 'drilling' ? qty : printed;
+        const base = f === 'numbering' || f === 'perforation' ? qty * (+x.parts?.[0]?.spu || 1) : f === 'drilling' || f === 'pasting' ? qty : f === 'die_cut' || f === 'creasing' ? Math.max(printed, qty / Math.max(1, parts[0]?.pick?.L.n || 1)) : printed;
         let v = Math.max(base / 1000 * rate, rate / 2);
         if (f === 'die_cut') v += +R.per_job.die_making || 0;
-        lines.push({ g: 'Finishing', label: `${FIN_LABEL[f] || f}${f === 'die_cut' ? ` (+ die ৳${R.per_job.die_making})` : ''}`, v });
+        lines.push({ g: 'Finishing', label: `${FIN_LABEL[f] || f}${f === 'die_cut' ? ` (+ die making ৳${R.per_job.die_making})` : ''}`, v });
       }
       for (const k of x.units || []) {
         const rate = +(R.per_unit[k] ?? 0); if (!rate) continue;
@@ -224,9 +280,10 @@
     const overhead = r2(direct * (+ohp || 0) / 100), cost = r2(direct + overhead);
     const price = qty > 0 ? Math.ceil(cost * (1 + (+mgp || 0) / 100) / qty * 100) / 100 : 0;
     const ok = qty > 0 && parts.length > 0 && parts.every(p => p.pick);
-    return { ok, warn, lines: lines.map(l => ({ ...l, v: r2(l.v) })),
-      parts: parts.map(p => ({ name: p.pt.name, sheet: p.pick ? { name: p.pick.s.name, w: p.pick.s.w, h: p.pick.s.h, ups: p.pick.L.n, sheets: p.pick.total, print: p.pick.print, plates: p.pick.plates, forms: p.pick.fm, used: p.pick.L.used, layout: p.pick.L } : null, options: p.options || [] })),
+    return { ok, warn, lines: lines.map(l => ({ ...l, v: r2(l.v) })), paper_estimated: lines.some(l => l.est),
+      parts: parts.map(p => ({ name: p.pt.name, sheet: p.pick ? { name: p.pick.s.name, w: p.pick.s.w, h: p.pick.s.h, ups: p.pick.L.n, sheets: p.pick.total, run: p.pick.run, print: p.pick.net, plates: p.pick.plates, forms: p.pick.fm,
+        used: p.pick.L.used, layout: p.pick.L, gang: p.pick.share < 1 ? { slots: p.pick.slots, of: p.pick.L.n } : null, paper_each: r2(p.pick.sp.v), paper_how: p.pick.sp.how, from: p.pick.s.from || '', cut: p.pick.s.cut || 0 } : null, options: p.options || [] })),
       direct, overhead_pct: +ohp || 0, overhead, cost, cost_unit: qty ? r2(cost / qty) : 0, margin_pct: +mgp || 0, price_unit: price, total: r2(price * qty), profit: r2(price * qty - cost) };
   }
-  return { RATES, parseSize, parsePaper, fromProduct, calc, layout, mkPart };
+  return { RATES, BOX_STYLES, dieSize, sheetPrice, parseSize, parsePaper, fromProduct, calc, layout, mkPart };
 });

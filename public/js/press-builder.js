@@ -117,7 +117,16 @@ const PB = {
       ${p ? `<div class="pb-f"><label>Note <small>নোট (ঐচ্ছিক)</small></label><input class="inp" id="pbn" value="${esc(specs._note || '')}" placeholder="e.g. Company logo in gold, name on each page"></div>` : `<div class="pb-f"><label>Description <small>বিস্তারিত (ঐচ্ছিক)</small></label><input class="inp" id="pbn" value="${esc(free.description)}"></div>`}
       <div class="pb-foot"><div style="min-width:0"><div class="pb-specline" id="pbspec"></div><div class="sub" id="pbsum"></div><b id="pbtot">৳ 0</b></div><button type="button" class="btn green big" id="pbok">${ICON.check} ${esc(isNew ? addLabel : 'Update')}</button></div></div>`;
     const specLine = () => (p ? PB.summary(PCAT.toItem(p, specs)) : PB.summary(free));
-    const tot = () => { const t = (+qty || 0) * (+price || 0); $('#pbtot', el).textContent = tk(t); $('#pbsum', el).textContent = `${qn(+qty || 0)} ${unit} × ${tk(+price || 0)}`; const sl = $('#pbspec', el); if (sl) sl.textContent = specLine(); };
+    const tot = () => {
+      const sl = $('#pbspec', el); if (sl) sl.textContent = specLine();
+      if (costMode) {   // the cost page: show the same estimate the calculator will show, not the price-list total
+        const r = p && typeof PC !== 'undefined' ? PC.quick(ps, p, specs, +qty || 0) : null, u1 = unit.replace(/s$/, '');
+        $('#pbtot', el).textContent = r && r.cost > 0 ? `Cost ≈ ${tk(r.cost_unit)} / ${u1}` : '';
+        $('#pbsum', el).textContent = r && r.cost > 0 ? `${qn(+qty || 0)} ${unit} · total cost ≈ ${tk(r.cost)} · sell ≈ ${tk(r.price_unit)} / ${u1}` : 'Choose size, paper and quantity';
+        return;
+      }
+      const t = (+qty || 0) * (+price || 0); $('#pbtot', el).textContent = tk(t); $('#pbsum', el).textContent = `${qn(+qty || 0)} ${unit} × ${tk(+price || 0)}`;
+    };
     const drawAlts = () => { const b = $('#pbalts', el); if (!b) return;
       b.innerHTML = alts.map((a, i) => `<div class="pb-alt" data-ai="${i}"><input type="number" min="1" class="inp" data-ak="qty" value="${esc(a.qty)}" placeholder="qty"><span>${esc(unit)} × ৳</span><input type="number" min="0" step="any" class="inp" data-ak="unit_price" value="${esc(a.unit_price)}" placeholder="price"><b>${tk((+a.qty || 0) * (+a.unit_price || 0))}</b><button type="button" class="btn xs ghost" data-ax="${i}">✕</button></div>`).join(''); };
     const listPrice = () => (p ? PCAT.priceOf(p, specs, qty) : 0);

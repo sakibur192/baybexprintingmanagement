@@ -134,7 +134,8 @@
     /* ---------- packaging ---------- */
     P('box', 'Box / Medicine Box', 'বক্স / মেডিসিন বক্স', '📦', 'Packaging', 'Box / Packaging / Carton', 'pcs', [1000, 2000, 5000, 10000, 20000], [
       F('type', 'Box type', 'বক্সের ধরন', ['Medicine box', 'Product box', 'Food / sweet box', 'Cake box', 'Gift box', 'Cosmetics box']),
-      F('size', 'Size', 'সাইজ', ['Small (up to 3 in)', 'Medium (3–6 in)', 'Large (6–10 in)'], 'size', { hint: 'or type L × W × H' }),
+      F('size', 'Box size L × W × H', 'বক্সের মাপ (দৈর্ঘ্য × প্রস্থ × উচ্চতা)', ['2.5 × 1 × 4.5 in (strip medicine)', '3 × 1.5 × 5 in (medicine)', '4 × 2 × 6 in (product)', '6 × 3 × 8 in (large)'], 'size', { hint: 'type L × W × H, e.g. 3 × 1.25 × 5 in' }),
+      F('style', 'Die style', 'ডাই / বক্সের গঠন', ['Reverse tuck end', 'Straight tuck end', 'Crash-lock bottom', 'Tray (open top)', 'Sleeve'], 'finishing'),
       F('paper', 'Board', 'বোর্ড', ['Duplex board 250 GSM', 'Duplex board 300 GSM', 'Duplex board 350 GSM', 'Duplex board 400 GSM', 'Art card 300 GSM', 'Kraft board', 'Corrugated (3 ply)'], 'paper'),
       F('colour', 'Colour', 'কালার', COLOUR, 'colour'), F('lamination', 'Finish', 'ফিনিশ', LAM, 'finishing'),
       F('window', 'Window', 'জানালা', ['No window', 'With window (PVC)'], 'finishing'), F('pasting', 'Making', 'তৈরি', ['Die-cut + pasting', 'Die-cut only (flat)'], 'finishing')]),
@@ -284,7 +285,7 @@
     book: { t: [[100, 40], [200, 28], [500, 18], [1000, 14], [2000, 12]], pg: 0.5, pct: { 'size=A4 (8.27 × 11.69 in)': 90, 'size=1/4 Demy (8.75 × 11.25 in)': 80, 'size=A5 (5.83 × 8.27 in)': 5, 'size=Crown 1/8 (5 × 7.5 in)': -10, 'inner=2 colour': 30, 'inner=4 colour': 120,
       'paper=Offset 60 GSM': -8, 'paper=Offset 80 GSM': 10, 'paper=Art paper 100 GSM': 40, 'paper=Art paper 120 GSM': 55, 'paper=Newsprint': -25 },
       a: { 'cover=Art card 300 GSM, laminated': 2, 'cover=Hard cover': 60, 'cover=Self cover (same paper)': -8, 'binding=Saddle stitch (staple)': -5, 'binding=Sewing binding': 8, 'binding=Wire-O binding (metal double loop)': 15.6, 'binding=Spiral binding (plastic coil)': 12 } },
-    box: { t: [[1000, 12], [2000, 8], [5000, 5.5], [10000, 4.5], [20000, 3.8]], s: 2000, pct: { 'size=Small (up to 3 in)': -35, 'size=Large (6–10 in)': 80, 'paper=Duplex board 250 GSM': -10, 'paper=Duplex board 350 GSM': 10, 'paper=Duplex board 400 GSM': 20, 'paper=Art card 300 GSM': 15, 'paper=Kraft board': 10, 'paper=Corrugated (3 ply)': 40,
+    box: { t: [[1000, 12], [2000, 8], [5000, 5.5], [10000, 4.5], [20000, 3.8]], s: 2000, pct: { 'size=2.5 × 1 × 4.5 in (strip medicine)': -35, 'size=3 × 1.5 × 5 in (medicine)': -15, 'size=6 × 3 × 8 in (large)': 80, 'style=Crash-lock bottom': 10, 'style=Sleeve': -20, 'paper=Duplex board 250 GSM': -10, 'paper=Duplex board 350 GSM': 10, 'paper=Duplex board 400 GSM': 20, 'paper=Art card 300 GSM': 15, 'paper=Kraft board': 10, 'paper=Corrugated (3 ply)': 40,
       'colour=1 colour': -30, 'colour=2 colour': -20 },
       a: { 'lamination=Matt lamination': 1.5, 'lamination=Glossy lamination': 1.5, 'lamination=Velvet lamination': 3, 'lamination=Spot UV': 1, 'lamination=UV coating': 0.6, 'window=With window (PVC)': 1.2, 'pasting=Die-cut only (flat)': -0.8 } },
     carton: { t: [[100, 85], [200, 70], [500, 55], [1000, 45], [2000, 40]], pct: { 'size=Small (up to 10 in)': -40, 'size=Large (18–24 in)': 70, 'paper=5 ply': 45, 'paper=7 ply': 90, 'colour=2 colour': 8, 'colour=No print': -10 } },
