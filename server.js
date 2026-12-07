@@ -18,7 +18,7 @@ const PRESS = require('./press');
 /* ============================== CONFIG ============================== */
 const CONFIG = {
   port: 3000,
-    db: { host: '201.18.212.48', port: 5446, user: 'postgres', password: 'nH19h4MZBaicpbRDQ2vYt5LfMDNQHcfHpsEI9VMmli6Y5bZtYJSvx35mPASU6NuG', database: 'postgres', max: 20 }, max: 20 },
+    db: { host: '201.18.212.48', port: 5446, user: 'postgres', password: 'nH19h4MZBaicpbRDQ2vYt5LfMDNQHcfHpsEI9VMmli6Y5bZtYJSvx35mPASU6NuG', database: 'postgres', max: 20 },
   sessionDays: 7,
   timezone: 'Asia/Dhaka',
   superAdmin: { username: 'superadmin', password: 'baybex@123', full_name: 'Baybex Super Admin' },   // created on first start only
