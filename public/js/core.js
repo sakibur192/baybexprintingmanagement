@@ -510,6 +510,7 @@ const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dash', perm: ['dashboard'], sec: 'overview' },
   { id: 'press-orders', label: 'Orders', icon: 'invoice', perm: ['press.view', 'press.orders'], sec: 'press' },
   { id: 'press-quotes', label: 'Quotations', icon: 'doc', perm: ['press.view', 'press.orders'], sec: 'press' },
+  { id: 'press-costing', label: 'Cost Calculator', icon: 'chart', perm: ['press.view', 'press.orders'], sec: 'press' },
   { id: 'press-production', label: 'Production & Design', icon: 'gear', perm: ['press.view', 'press.production', 'press.design'], sec: 'press' },
   { id: 'press-delivery', label: 'Delivery Challans', icon: 'truck', perm: ['press.view', 'press.delivery'], sec: 'press' },
   { id: 'press-invoices', label: 'Invoices', icon: 'register', perm: ['press.view', 'press.invoice'], sec: 'press' },

@@ -588,3 +588,41 @@ body:has(.stickybar) .fab{display:none}
 .pc-addh span{font-size:11px;font-weight:700;color:var(--muted);text-align:center}
 .pcat-i i.est{color:#d97706;font-size:11px}
 .pc-src{flex-wrap:wrap}@media(max-width:700px){.pc-src{display:block}.pc-src .btn{margin-top:6px}}
+/* group chips: all visible (wrap) on computers; on phones swipe sideways, with a visible scrollbar */
+.pb-groups{flex-wrap:wrap;overflow:visible}
+@media(max-width:700px){
+  .pb-groups{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:6px;-webkit-overflow-scrolling:touch;mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  .pb-groups::-webkit-scrollbar{display:block;height:4px}.pb-groups::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+}
+/* cost calculator */
+.pb-cost .pb-f.pr{display:none}
+.pb-othw{margin-top:8px}.pb-othw small{display:block;color:var(--muted);font-size:12px;margin-top:4px;line-height:1.4}
+.pb-calc{margin-left:6px}
+.pc-wrap{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;align-items:start}
+.pc-sec{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px;background:var(--card)}
+.pc-sec h4{margin:0 0 10px;font-size:14px}.pc-sec h4 small{color:var(--muted);font-weight:600;margin-left:6px}
+.pc-sec .pb-chips .chip small{opacity:.7;margin-left:3px}
+.pc-out{position:sticky;top:10px}
+.pc-card{border:1.5px solid var(--line);border-radius:16px;padding:14px;background:var(--card);box-shadow:var(--shadow)}
+.pc-big{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pc-big>div{border-radius:12px;padding:10px 12px;background:var(--card2)}.pc-big .sell{background:color-mix(in srgb,var(--ok) 12%,var(--card))}
+.pc-big small{display:block;font-size:11.5px;font-weight:700;color:var(--muted)}.pc-big b{display:block;font-size:24px;margin:2px 0}.pc-big span{font-size:12px;color:var(--ink2)}
+.pc-margin{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0;font-size:13px;font-weight:700}.pc-margin input{width:64px;padding:5px 7px}
+.pc-lines{font-size:12.5px;border-top:1px solid var(--line);padding-top:8px}
+.pc-g{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:13px}.pc-g.t{border-top:2px solid var(--ink);padding-top:6px;font-size:15px;font-weight:800}
+.pc-l{display:flex;justify-content:space-between;gap:10px;color:var(--ink2);padding:2px 0 2px 10px}.pc-l span:first-child{flex:1}
+.pc-list{margin-top:10px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--ok) 8%,var(--card));font-size:12.5px}.pc-list.bad{background:#fdecec;color:#b42318}
+.pc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.pc-rates summary{cursor:pointer;font-weight:700;color:var(--blue)}
+.pc-rates-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:10px}
+.pc-rg{display:grid;gap:4px;align-content:start}.pc-rg>b{font-size:13px;margin-bottom:2px}
+.pc-rg label{display:grid;grid-template-columns:1fr 80px 54px;gap:6px;align-items:center;font-size:12.5px}.pc-rg input{padding:4px 6px}.pc-rg small{color:var(--muted);font-size:11px}
+@media(max-width:1100px){.pc-wrap{grid-template-columns:1fr}.pc-out{position:static}}
+@media(max-width:700px){.pc-big b{font-size:20px}}
+.pc-wh{display:flex;gap:6px;align-items:center}.pc-wh input{width:100%;min-width:0}
+.pc-sec .pc-wh{display:flex!important;flex-direction:row;gap:6px;align-items:center}.pc-sec .pc-wh input{flex:1;width:auto!important}
+@media(max-width:700px){.pc-sec .form.f4{grid-template-columns:1fr 1fr!important}.pc-sec .form .field.span2{grid-column:span 2}}
+.pc-mini{display:none}
+@media(max-width:1100px){.pc-mini{display:flex;position:sticky;bottom:8px;z-index:25;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;box-shadow:var(--shadow-lg);margin-top:10px}
+  .pc-mini small{display:block;font-size:11px;color:var(--muted);font-weight:700}.pc-mini b{font-size:17px}.pc-mini .sell b{color:var(--ok)}}
+body:has(.pc-mini) .fab{display:none}

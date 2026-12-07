@@ -122,6 +122,16 @@ module.exports = function installPress(h) {
     return { selling, invoiced: !!inv, est, actual, overhead_pct: ohp, est_overhead, actual_overhead, est_total, actual_total, est_profit: r2(selling - est_total), actual_profit: r2(selling - actual_total) };
   }
 
+  /* ---------------- cost calculator rates — numbers only, kept per business ---------------- */
+  function cleanRates(x) {
+    const n = (v, max = 1e7) => { const z = Number(v); return z >= 0 && z <= max ? Math.round(z * 10000) / 10000 : 0; };
+    const map = (o, max) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 60).map(([k, v]) => [String(k).slice(0, 60), n(v, max)]));
+    const out = {};
+    for (const k of ['paper_kg', 'plate', 'lam_sqft', 'per_1000_sheets', 'per_job', 'per_unit']) if (x[k]) out[k] = map(x[k]);
+    for (const k of ['print_per_1000', 'min_per_plate', 'make_ready', 'wastage_pct', 'bleed', 'spot_uv_setup', 'overhead_pct', 'margin_pct']) if (x[k] !== undefined) out[k] = n(x[k], 100000);
+    if (Array.isArray(x.sheets)) out.sheets = x.sheets.slice(0, 12).map(s => ({ name: str(s.name, 40) || `${+s.w} × ${+s.h}`, w: n(s.w, 100), h: n(s.h, 100), plate: str(s.plate, 60) })).filter(s => s.w > 0 && s.h > 0);
+    return out;
+  }
   /* ---------------- product catalog (quick builder) ---------------- */
   function cleanCatalog(list, tpls) {
     const n = (x, max = 1e7) => { const v = Number(x); return v >= 0 && v <= max ? Math.round(v * 10000) / 10000 : 0; };
@@ -193,6 +203,8 @@ module.exports = function installPress(h) {
     if (b.void_needs_approval !== undefined) v.void_needs_approval = !!b.void_needs_approval;
     if (v.overhead_pct > 100 || v.vat_pct > 100) bad('Overhead / VAT % must be 100 or less');
     if (b.quote_terms !== undefined) v.quote_terms = str(b.quote_terms, 2000);
+    if (b.cost_rates === 'reset') v.cost_rates = null;
+    else if (b.cost_rates && typeof b.cost_rates === 'object') v.cost_rates = cleanRates(b.cost_rates);
     if (b.catalog === 'reset') { v.catalog = PCAT.CATALOG; v.catalog_known = null; }
     else if (Array.isArray(b.catalog)) { v.catalog = cleanCatalog(b.catalog, v.templates); v.catalog_known = [...new Set([...PCAT.CATALOG.map(p => p.key), ...v.catalog.map(p => p.key)])]; }
     await tx(async c => {

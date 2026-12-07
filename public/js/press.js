@@ -150,6 +150,7 @@ App.pages['press-orders'] = {
       <div class="bigacts">${can('press.orders') ? `<button class="bigact" onclick="App.go('press-orders/new')"><b>${ICON.plus} New order</b><small>নতুন অর্ডার</small></button>` : ''}
         ${can('press.orders') && can('press.invoice') && can('press.delivery') ? `<button class="bigact green" onclick="App.go('press-orders/counter')"><b>${ICON.money} Counter job</b><small>সাথে সাথে কাজ — ID কার্ড, লেমিনেশন</small></button>` : ''}
         ${can('press.orders') ? `<button class="bigact light" onclick="App.go('press-quotes/new')"><b>${ICON.doc} New quotation</b><small>দামের প্রস্তাব</small></button>` : ''}
+        ${can('press.orders') ? `<button class="bigact light" onclick="App.go('press-costing')"><b>🧮 Cost calculator</b><small>খরচ ও দাম হিসাব</small></button>` : ''}
         ${can('payments') ? `<button class="bigact light" id="opayq"><b>${ICON.money} Receive payment</b><small>টাকা গ্রহণ</small></button>` : ''}</div>
       <div class="head"><div class="row" style="flex-wrap:wrap;gap:6px">
         <input type="date" class="inp" id="of" value="${f.from}" style="width:150px"><input type="date" class="inp" id="ot" value="${f.to}" style="width:150px"><button class="btn sm" id="ogo">Apply</button>
@@ -1045,7 +1046,7 @@ App.pages['press-quotes'] = {
   },
   async form(v, id) {
     const [ps, x] = await Promise.all([pressSet(true), id ? GET('/api/press/quotes/' + id) : null]);
-    const pre = !x && this.prefill; this.prefill = null;   // "Copy as new quotation"
+    const pre = !x ? this.prefill : null; setTimeout(() => { if (this.prefill === pre) this.prefill = null; }, 2000);   // "Copy" / cost calculator → new quotation (page may draw twice)
     let cust = x ? { id: x.customer_id, name: x.customer } : pre?.customer || null;
     const items = x ? x.items.map(i => ({ ...i })) : pre?.items || [];
     v.innerHTML = `<div class="head"><button class="btn ghost" onclick="history.back()">← Back</button><div class="sub">${x ? 'Editing ' + esc(x.quote_no) : 'New price offer for a customer'}</div></div>

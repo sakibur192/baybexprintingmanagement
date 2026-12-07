@@ -25,6 +25,7 @@ const PB = {
         + `<button type="button" class="pb-tile other" data-k=""><span class="pb-ic">✏️</span><b>Other product</b><small>অন্য কিছু — নাম লিখুন</small></button>`;
     };
     $('.pb-search', el).oninput = e => { q = e.target.value; draw(); };
+    const gr = $('.pb-groups', el); gr.addEventListener('wheel', e => { if (gr.scrollWidth > gr.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { gr.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });   // mouse wheel scrolls the chips sideways when they don't fit
     $$('[data-g]', el).forEach(b => b.onclick = () => { g = b.dataset.g; $$('[data-g]', el).forEach(x => x.classList.toggle('on', x === b)); draw(); });
     $('.pb-grid', el).onclick = e => { const b = e.target.closest('.pb-tile'); if (b) onPick(b.dataset.k ? PB.find(ps, b.dataset.k) : null); };
     $$('[data-k2]', el).forEach(b => b.onclick = () => onPick(PB.find(ps, b.dataset.k2)));
@@ -40,7 +41,7 @@ const PB = {
     try { const v = await GET('/api/press/builder-hints', { customer_id: k || '' }); PB._h[k] = { t: Date.now(), v }; return v; } catch { return { popular: [], jobs: [] }; }
   },
   /** opens the builder. item = existing line to edit (or null). resolves to the finished line, or null when closed */
-  open({ ps, item = null, product, customer = null, title, groups = null, addLabel = 'Add', asNew = false, quote = false } = {}) {
+  open({ ps, item = null, product, customer = null, title, groups = null, addLabel = 'Add', asNew = false, quote = false, costMode = false } = {}) {
     return new Promise(resolve => {
       let done = false;
       const m = modal({ title: title || (item && !asNew ? 'Edit product' : 'Add product'), size: 'wide pb-modal', body: '<div id="pbx"></div>' });
@@ -49,17 +50,36 @@ const PB = {
       m.root.addEventListener('mousedown', e => { if (e.target === m.root && !done) resolve(null); });
       if (PB.mobile()) setTimeout(() => document.activeElement?.blur(), 90);
       const showGrid = async () => { $('.modal-h h3', m.root).textContent = 'What are you printing? · কী ছাপাবেন?'; PB.grid(box, ps, p => spec(p, null), { groups, hints: await PB.hints(customer), customer, onRepeat: j => spec(PB.find(ps, j.catalog_key) || PB.byName(ps, j.product), j, true) }); };
-      const spec = (p, it, fresh = asNew) => PB.spec(box, { ps, p, it, fresh, customer, addLabel, quote, back: item && !asNew ? null : showGrid, done: finish, title: t => ($('.modal-h h3', m.root).textContent = t) });
+      const spec = (p, it, fresh = asNew) => PB.spec(box, { ps, p, it, fresh, customer, addLabel, quote, costMode, back: item && !asNew ? null : showGrid, done: finish, title: t => ($('.modal-h h3', m.root).textContent = t) });
       if (item) spec(item.catalog_key ? PB.find(ps, item.catalog_key) || PB.byName(ps, item.product) : PB.byName(ps, item.product), item);
       else if (product !== undefined) spec(product, null);
       else showGrid();
     });
   },
 
+  /** what to type after "Other…" — examples so nobody has to guess */
+  otherHint(f) {
+    const k = f.k, l = f.label.toLowerCase();
+    if (k === 'size' || /size|width/.test(l)) return 'Width × height, e.g. 6 × 9 in · 150 × 210 mm · a box: 4 × 2 × 6 in (L × W × H)';
+    if (k === 'paper' || /paper|card|board|material|fabric/.test(l)) return 'Paper name + GSM, e.g. Art paper 120 GSM · Offset 70 GSM · Duplex board 300 GSM · Art card 350 GSM';
+    if (k === 'colour' || /colou?r|print|ink/.test(l)) return 'e.g. 4 colour · 1 colour (black) · 2 colour (black + red) · Pantone 485';
+    if (/binding|cover|making/.test(l)) return 'e.g. Spiral binding · Perfect binding · Centre stitch · Hard cover';
+    if (/lamination|finish|foil|coating/.test(l)) return 'e.g. Matt lamination · Spot UV · Gold foil · No finish';
+    if (f.type === 'num') return 'Type the number';
+    return 'Type what the customer wants, in a few words';
+  },
+  /** a finished line from a product + its choices (used by the builder and by the cost calculator) */
+  itemFrom(p, specs, qty) {
+    const mm = PCAT.toItem(p, specs);
+    return { catalog_key: p.key, product: p.name, template: p.template, unit: p.unit, qty: +qty, unit_price: 0, specs: { ...specs }, size: mm.size, paper: mm.paper, gsm: mm.gsm, colour: mm.colour, sides: mm.sides,
+      finishing: mm.finishing, description: mm.description, design_required: p.design !== 'none', design_source: p.design === 'customer' ? 'customer' : 'inhouse', est_cost: {} };
+  },
   /** the choices screen for one product (p = null → free "other product") */
-  spec(el, { ps, p, it, fresh, customer, back, done, title, addLabel, quote }) {
+  spec(el, { ps, p, it, fresh, customer, back, done, title, addLabel, quote, costMode }) {
+    el.classList.toggle('pb-cost', !!costMode);
     const isNew = !it || fresh;
     let alts = (it?.alts || []).map(a => ({ ...a }));
+    let estCost = null;   // filled by the cost calculator → the order's estimated cost (profit / loss later)
     const specs = { ...(p ? PCAT.defaults(p) : {}), ...((it && it.specs) || {}) };
     let qty = it ? +it.qty : (p?.qtys?.[0] || 1), price = it ? +it.unit_price : '', priceTouched = !!it;
     let design = it ? (it.design_required === false ? 'none' : it.design_source === 'customer' ? 'customer' : 'inhouse') : (p?.design || 'inhouse');
@@ -70,12 +90,12 @@ const PB = {
     const choice = f => {
       const v = specs[f.k] ?? '', isOther = v !== '' && !f.opts.map(String).includes(String(v));
       if (f.type === 'num') return `<div class="pb-chips">${f.opts.map(o => `<button type="button" class="chip ${String(o) === String(v) ? 'on' : ''}" data-f="${f.k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}
-        <input type="number" min="1" class="inp pb-num" data-fo="${f.k}" value="${isOther ? esc(v) : ''}" placeholder="other"></div>`;
+        <input type="number" min="1" class="inp pb-num" data-fo="${f.k}" value="${isOther ? esc(v) : ''}" placeholder="other no."></div>`;
       if (f.opts.length > 9) return `<select class="inp" data-fs="${f.k}">${f.opts.map(o => opt(o, o, v)).join('')}<option value="__o" ${isOther ? 'selected' : ''}>Other… (type)</option></select>
-        <input class="inp pb-oth ${isOther ? '' : 'hide'}" data-fo="${f.k}" value="${isOther ? esc(v) : ''}" placeholder="Type ${esc(f.label.toLowerCase())}">`;
+        <div class="pb-othw ${isOther ? '' : 'hide'}" data-fw="${f.k}"><input class="inp pb-oth" data-fo="${f.k}" value="${isOther ? esc(v) : ''}" placeholder="Type ${esc(f.label.toLowerCase())}"><small>${esc(PB.otherHint(f))}</small></div>`;
       return `<div class="pb-chips">${f.opts.map(o => `<button type="button" class="chip ${String(o) === String(v) ? 'on' : ''}" data-f="${f.k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}
         <button type="button" class="chip ghost ${isOther ? 'on' : ''}" data-f="${f.k}" data-v="__o">Other…</button></div>
-        <input class="inp pb-oth ${isOther ? '' : 'hide'}" data-fo="${f.k}" value="${isOther ? esc(v) : ''}" placeholder="Type ${esc(f.label.toLowerCase())}${f.hint ? ' — ' + esc(f.hint) : ''}">`;
+        <div class="pb-othw ${isOther ? '' : 'hide'}" data-fw="${f.k}"><input class="inp pb-oth" data-fo="${f.k}" value="${isOther ? esc(v) : ''}" placeholder="Type ${esc(f.label.toLowerCase())}"><small>${esc(f.hint ? f.hint + ' — ' : '')}${esc(PB.otherHint(f))}</small></div>`;
     };
     el.innerHTML = `<div class="pb-spec">
       ${back ? `<button type="button" class="btn xs ghost pb-back">← All products</button>` : ''}
@@ -88,11 +108,12 @@ const PB = {
           <datalist id="pbunits">${['pcs', 'books', 'pads', 'sheets', 'sets', 'boxes', 'reams', 'copies'].map(u => `<option value="${u}">`).join('')}</datalist><datalist id="pbcol">${['4 colour (multicolour)', '1 colour', '2 colour', 'Black & white'].map(u => `<option value="${u}">`).join('')}</datalist>`}
       <div class="pb-f"><label>Quantity <small>পরিমাণ · ${esc(unit)}</small></label><div class="pb-chips">${(p?.qtys || [1, 10, 100, 500, 1000]).map(q => `<button type="button" class="chip ${+q === +qty ? 'on' : ''}" data-q="${q}">${qn(q)}</button>`).join('')}
         <input type="number" min="0" step="any" class="inp pb-num" id="pbq" value="${esc(qty)}" placeholder="qty"></div></div>
-      <div class="pb-f"><label>Price per ${esc(unit.replace(/s$/, ''))} <small>দাম (প্রতি ${esc(unit)})</small></label>
-        <div class="pb-price"><span>৳</span><input type="number" min="0" step="any" id="pbp" value="${esc(price)}" placeholder="0.00"><span class="pb-auto" id="pbpu"></span></div><div class="pb-brk" id="pbbrk"></div><div class="pb-hints" id="pbh"></div></div>
-      ${quote ? `<div class="pb-f"><label>Prices for other quantities <small>অন্য পরিমাণের দাম — কোটেশনে অপশন হিসেবে ছাপা হবে (ঐচ্ছিক)</small></label><div id="pbalts"></div>
+      <div class="pb-f pr"><label>Price per ${esc(unit.replace(/s$/, ''))} <small>১টা ${esc(unit.replace(/s$/, ''))}-এর দাম — নিজে বসে, চাইলে বদলান</small></label>
+        <div class="pb-price"><span>৳</span><input type="number" min="0" step="any" id="pbp" value="${esc(price)}" placeholder="0.00"><span class="pb-auto" id="pbpu"></span>
+          <button type="button" class="btn sm ghost pb-calc" id="pbcalc" title="Work out paper, plate, printing and finishing cost">🧮 Cost & price</button></div><div class="pb-brk" id="pbbrk"></div><div class="pb-hints" id="pbh"></div></div>
+      ${quote ? `<div class="pb-f pr"><label>Prices for other quantities <small>অন্য পরিমাণের দাম — কোটেশনে অপশন হিসেবে ছাপা হবে (ঐচ্ছিক)</small></label><div id="pbalts"></div>
         <div class="pb-chips" id="pbaltq">${(p?.qtys || [500, 1000, 2000, 5000]).map(q => `<button type="button" class="chip ghost" data-aq="${q}">+ ${qn(q)}</button>`).join('')}<button type="button" class="chip ghost" data-aq="">+ other qty</button></div></div>` : ''}
-      <div class="pb-f"><label>Design <small>ডিজাইন</small></label><div class="pb-chips">${[['inhouse', 'Our designer'], ['customer', 'Customer gives design'], ['none', 'No design needed']].map(([k, l]) => `<button type="button" class="chip ${design === k ? 'on' : ''}" data-d="${k}">${l}</button>`).join('')}</div></div>
+      <div class="pb-f pr"><label>Design <small>ডিজাইন</small></label><div class="pb-chips">${[['inhouse', 'Our designer'], ['customer', 'Customer gives design'], ['none', 'No design needed']].map(([k, l]) => `<button type="button" class="chip ${design === k ? 'on' : ''}" data-d="${k}">${l}</button>`).join('')}</div></div>
       ${p ? `<div class="pb-f"><label>Note <small>নোট (ঐচ্ছিক)</small></label><input class="inp" id="pbn" value="${esc(specs._note || '')}" placeholder="e.g. Company logo in gold, name on each page"></div>` : `<div class="pb-f"><label>Description <small>বিস্তারিত (ঐচ্ছিক)</small></label><input class="inp" id="pbn" value="${esc(free.description)}"></div>`}
       <div class="pb-foot"><div style="min-width:0"><div class="pb-specline" id="pbspec"></div><div class="sub" id="pbsum"></div><b id="pbtot">৳ 0</b></div><button type="button" class="btn green big" id="pbok">${ICON.check} ${esc(isNew ? addLabel : 'Update')}</button></div></div>`;
     const specLine = () => (p ? PB.summary(PCAT.toItem(p, specs)) : PB.summary(free));
@@ -122,13 +143,18 @@ const PB = {
       if (c) {
         const k = c.dataset.f, o = $(`[data-fo="${k}"]`, el);
         $$(`[data-f="${k}"]`, el).forEach(x => x.classList.toggle('on', x === c));
-        if (c.dataset.v === '__o') { o.classList.remove('hide'); o.focus(); specs[k] = o.value; } else { specs[k] = c.dataset.v; if (o && o.type !== 'number') o.classList.add('hide'); if (o && o.type === 'number') o.value = ''; }
+        const w = $(`[data-fw="${k}"]`, el);
+        if (c.dataset.v === '__o') { w?.classList.remove('hide'); o.focus(); specs[k] = o.value; } else { specs[k] = c.dataset.v; w?.classList.add('hide'); if (o && o.type === 'number') o.value = ''; }
         drawHints();
       }
       if (qb) { qty = +qb.dataset.q; $('#pbq', el).value = qty; $$('[data-q]', el).forEach(x => x.classList.toggle('on', x === qb)); drawHints(); }
       if (d) { design = d.dataset.d; $$('[data-d]', el).forEach(x => x.classList.toggle('on', x === d)); }
       if (h) { price = +h.dataset.p; priceTouched = true; $('#pbp', el).value = price; drawHints(); }
       if (e.target.closest('.pb-back')) back();
+      if (e.target.closest('#pbcalc')) {
+        const fi = p ? null : { ...free, qty: +qty };
+        PC.open({ ps, p, specs: p ? specs : {}, qty: +qty, item: p ? PCAT.toItem(p, specs) : fi, unit }).then(v => { if (v) { price = v.price; estCost = v.est_cost; priceTouched = true; $('#pbp', el).value = v.price; drawHints(); } });
+      }
       const aq = e.target.closest('[data-aq]'), ax = e.target.closest('[data-ax]');
       if (aq) { const q2 = +aq.dataset.aq || ''; alts.push({ qty: q2, unit_price: p && q2 ? PCAT.priceOf(p, specs, q2) || '' : '' }); drawAlts(); const ins = $$('#pbalts [data-ak="' + (q2 ? 'unit_price' : 'qty') + '"]', el); ins[ins.length - 1]?.focus(); }
       if (ax) { alts.splice(+ax.dataset.ax, 1); drawAlts(); }
@@ -143,7 +169,7 @@ const PB = {
     };
     el.onchange = e => {
       const t = e.target;
-      if (t.dataset.fs) { const o = $(`[data-fo="${t.dataset.fs}"]`, el); if (t.value === '__o') { o.classList.remove('hide'); o.focus(); specs[t.dataset.fs] = o.value; } else { specs[t.dataset.fs] = t.value; o.classList.add('hide'); } drawHints(); }
+      if (t.dataset.fs) { const o = $(`[data-fo="${t.dataset.fs}"]`, el), w = $(`[data-fw="${t.dataset.fs}"]`, el); if (t.value === '__o') { w.classList.remove('hide'); o.focus(); specs[t.dataset.fs] = o.value; } else { specs[t.dataset.fs] = t.value; w.classList.add('hide'); } drawHints(); }
       if (t.dataset.x === 'product') loadHints();
     };
     $('#pbok', el).onclick = () => {
@@ -152,6 +178,7 @@ const PB = {
       const note = $('#pbn', el).value.trim(), base = it && !fresh ? { ...it } : { est_cost: {} };
       if (it && fresh) for (const k of ['template', 'unit']) if (it[k]) base[k] = it[k];
       base.alts = alts.filter(a => +a.qty > 0 && +a.qty !== +qty).map(a => ({ qty: +a.qty, unit_price: +a.unit_price || 0 }));
+      if (estCost) base.est_cost = estCost;
       if (p) {
         const mm = PCAT.toItem(p, specs), sp = { ...specs }; if (note) sp._note = note; else delete sp._note;
         done({ ...base, catalog_key: p.key, product: p.name, template: p.template, unit: p.unit, qty: +qty, unit_price: +price || 0, specs: sp, size: mm.size, paper: mm.paper, gsm: mm.gsm, colour: mm.colour, sides: mm.sides,

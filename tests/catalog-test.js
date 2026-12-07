@@ -21,6 +21,19 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  const old=PCAT.merge([{...vcp,price:{tiers:[{q:100,p:0}],add:{},page:0,setup:0}}],PCAT.CATALOG.map(p=>p.key));
  ok('A list saved before starting prices gets them; own prices untouched', old[0].price.tiers[0].p===3 && PCAT.merge([{...vcp,price:{tiers:[{q:100,p:5}]}}],PCAT.CATALOG.map(p=>p.key))[0].price.tiers[0].p===5);
  ok(`Catalog has ${PCAT.CATALOG.length} products in ${PCAT.GROUPS.length} groups`, PCAT.CATALOG.length>=25 && PCAT.CATALOG.every(p=>PCAT.GROUPS.includes(p.group) && p.fields.length));
+ // cost calculator
+ const K=require('../public/js/press-cost.js');
+ const pr=PCAT.CATALOG.find(p=>p.key==='prescription'), prs={...PCAT.defaults(pr),size:'6 × 9 in',colour:'1 colour'};
+ const px=K.fromProduct(pr,prs,50,PCAT.toItem(pr,prs)), pc=K.calc(px);
+ ok('Pad: 6 × 9 in, 50 sheets × 50 pads, 1 colour → 1 plate, pad gum, cost per pad shown', px.w===6 && px.sheets_per_unit===50 && pc.sheet.plates===1 && px.units.includes('Pad (gum)') && pc.cost_unit>0 && pc.price_unit>pc.cost_unit, JSON.stringify({x:px,r:pc.lines}));
+ ok('Paper by weight: sheet area × GSM × ৳/kg', Math.abs(pc.lines[0].v - pc.sheet.sheets*(22*0.0254)*(28*0.0254)*0.07*125) < 1, JSON.stringify(pc.lines[0]));
+ ok('Price = cost × (1 + profit %) per pad, total cost includes overhead', Math.abs(pc.cost - pc.direct*1.1) < 0.02 && Math.abs(pc.price_unit - Math.ceil(pc.cost*1.25/50*100)/100) < 0.011);
+ ok('Size text: A4 / mm / box L×W×H', K.parseSize('A4 (8.27 × 11.69 in)').w===8.27 && Math.abs(K.parseSize('150 × 210 mm').w-5.91)<0.01 && K.fromProduct(PCAT.CATALOG.find(p=>p.key==='box'),{size:'4 × 2 × 6 in'},1000).w===12.75);
+ const wc=PCAT.CATALOG.find(p=>p.key==='wall-calendar'), wcs={...PCAT.defaults(wc),pages:6};
+ const wr=K.calc(K.fromProduct(wc,wcs,500,PCAT.toItem(wc,wcs)));
+ ok('Demy calendar prints on a demy sheet, 6 designs × 4 colour = 24 plates', wr.sheet.name==='Demy' && wr.sheet.plates===24, JSON.stringify(wr.sheet));
+ const vc0=PCAT.CATALOG.find(p=>p.key==='visiting-card');
+ ok('"No foil" / "Standard" size are not counted as extras', K.fromProduct(vc0,PCAT.defaults(vc0),1000,PCAT.toItem(vc0,PCAT.defaults(vc0))).units.length===0);
  await c('POST','/api/login',{business:BIZ,username:'admin',password:'admin123'});
  let ps=(await c('GET','/api/press/settings')).d;
  ok('Settings send the catalog + Calendar steps', ps.catalog.length===PCAT.CATALOG.length && ps.templates.some(t=>t.name==='Calendar'));
@@ -43,6 +56,9 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  ok('Edit order keeps specs', ed.s===200 && (await c('GET',`/api/press/orders/${o.id}`)).d.items.find(i=>!i.cancelled).specs.pages==='7', JSON.stringify(ed.d).slice(0,200));
  let pv=(await c('PUT','/api/press/settings',{catalog:cat.map(p=>p.key==='leaflet'?{...p,price:{...p.price,pct:{...p.price.pct,'paper=Offset 60 GSM':-50}},price_src:'own'}:p)})).d.catalog.find(p=>p.key==='leaflet');
  ok('Edited prices saved as your own (negative % kept)', pv.price_src==='own' && pv.price.pct['paper=Offset 60 GSM']===-50 && pv.price.pct['colour=1 colour']===-45, JSON.stringify(pv.price.pct));
+ let cr=(await c('PUT','/api/press/settings',{cost_rates:{paper_kg:{Offset:130},print_per_1000:350,margin_pct:30,bogus:{x:1}}})).d;
+ ok('Own cost rates saved (numbers only)', cr.cost_rates.paper_kg.Offset===130 && cr.cost_rates.print_per_1000===350 && !cr.cost_rates.bogus, JSON.stringify(cr.cost_rates));
+ ok('Cost rates reset', !(await c('PUT','/api/press/settings',{cost_rates:'reset'})).d.cost_rates);
  r=await c('PUT','/api/press/settings',{catalog:'reset'});
  ok('Reset to the standard list', r.d.catalog.find(p=>p.key==='envelope').on===true && !r.d.catalog.some(p=>p.name==='Danglers'));
  // quantity options on a quotation → customer picks one when converting
