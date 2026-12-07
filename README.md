@@ -55,7 +55,7 @@ Logo & brand colour · business details · invoice/challan titles and footer not
 - This README — install, deploy (Coolify / VPS), backup & restore.
 
 ## Tests
-`node tests/acceptance-test.js` (134 checks) and `node tests/press-test.js` (94 checks) against a running server; `node tests/sections-test.js` (21 checks) after seeding the demo business. `node tests/vat-test.js` (25 checks) covers VAT. `node tests/cleardata-test.js` (25 checks) covers the super-admin Clear data / snapshot / restore flow (it restores the demo data at the end).
+`node tests/acceptance-test.js` (134 checks) and `node tests/press-test.js` (94 checks) against a running server; `node tests/sections-test.js` (21 checks) after seeding the demo business. `node tests/vat-test.js` (25 checks) covers VAT, and `node tests/catalog-test.js` (22 checks) covers the press product catalog, the quick builder, quantity options on quotations, repeat-job hints, and the order → invoice → partial payments trail for builder orders. `node tests/cleardata-test.js` (25 checks) covers the super-admin Clear data / snapshot / restore flow (it restores the demo data at the end).
 
 **Super admin → Business → Clear data…** wipes a tenant's daily records, does an accounts-only fresh start (records + customers + suppliers, keeping plates/media/items/machines), or a full fresh start while keeping business details, users, roles, settings and subscription. A gzip safety snapshot is stored in `public.platform_snapshots` first (last 5 per business) and can be downloaded or restored from the business page.
 `node tests/acceptance-test.js` (server running) — 98 checks: spec v1.0–1.3 acceptance tests + SaaS isolation, trial lock, payment approval, suspension, impersonation, Android release upload/version check/forced update/download, brochure upload & download, discounts & coupons.
@@ -142,3 +142,20 @@ Settings → VAT, off by default. The arithmetic lives in `public/js/vatcalc.js`
 - **Scope:** sections can be switched on or off and can override the method, rate or formula. Product rates live in `ctp_products.vat_rate`, `pvc_media.vat_rate` and `settings.vat.product_rates` (press, by product or product type).
 - **Stored figures:** each invoice keeps `vat_method`, `vat_adds`, `net_total`, `vat_amount`, `sd_amount` and `vat_info`; each line keeps `vat_rate`, `net_pre`, `net_amount`, `vat_amount` and `sd_amount`. Old invoices are never recalculated.
 - **Report:** the VAT register is at `/api/section-report/vat`.
+
+
+## Printing press quick builder
+
+The catalog lives in `public/js/press-catalog.js`, which the server and the browser both load. It holds 43 products in 8 groups, each with its own choice fields and quick quantities, plus the `priceOf()` and `toItem()` helpers. Each business keeps its own edited copy in `settings.press.catalog`, edited under Press tools → Products & Prices.
+
+The UI is in `public/js/press-builder.js`:
+
+- **Order / quotation / counter forms:** you pick a product tile, then its choices, then a quantity. The price comes from the price list, otherwise from what this customer last paid, otherwise from the last sale (`/api/press/price-hints`).
+- **What each line stores:** the chosen choices go into `specs` (JSONB) and `catalog_key` on order items and on quotation item JSON, and the line is still written into the classic size, paper, gsm, colour, sides, finishing and description columns, so sheets, invoices and reports work unchanged.
+- **Mobile:** lists show as cards and forms use a sticky total + save bar.
+
+- **Quotation options:** each quotation line can carry `alts` (prices for other quantities). They print as option rows on the quotation, and `POST /api/press/quotes/:id/convert` accepts `choose: {lineIndex: altIndex}`.
+- **Builder hints:** `GET /api/press/builder-hints` returns this business's most-used products and the customer's recent jobs, which the builder offers as one-tap repeats.
+- **Catalog updates:** `PCAT.merge` adds standard products that ship after a business saved its own list, but never brings back ones it removed (`settings.press.catalog_known`).
+
+- **Starting prices:** `PCAT.PRICES` holds rough 2026 Bangladesh market rates for every product (quantity tiers, % and ৳ per choice, per page, job charge). `priceParts()` returns the breakdown the builder shows. A business's own edits are marked `price_src: 'own'`, and `merge()` gives starting prices only to products whose saved price is empty. CTP plates and PVC media with no rate get one starting rate, once (`migr_start_prices_v1`).

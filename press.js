@@ -43,6 +43,8 @@ const DEFAULT_PRESS = {
   void_needs_approval: false, backdate_days: 31, quote_valid_days: 15, quote_terms: 'Prices valid until the date shown. Design changes after approval may change the price. 50% advance with the order.', overhead_pct: 0, vat_pct: 0,
 };
 
+const PCAT = require('./public/js/press-catalog.js');
+
 module.exports = function installPress(h) {
   const { app, q, q1, tx, can, wrap, bad, str, num, r2, audit, idem, nextNo, entryDate, today, lists, getSetting, recordPayment, paidSql } = h;
   const MV_OUT = ['use', 'job', 'issue', 'wastage', 'adj_out'];
@@ -56,6 +58,8 @@ module.exports = function installPress(h) {
     const v = { ...DEFAULT_PRESS, ...(r?.value || {}) };
     if (!Array.isArray(v.templates) || !v.templates.length) v.templates = DEFAULT_PRESS.templates;
     if (!Array.isArray(v.paper_sizes)) v.paper_sizes = DEFAULT_PRESS.paper_sizes;
+    for (const t of PCAT.TEMPLATES) if (!v.templates.some(x => x.name === t.name)) v.templates = [...v.templates, t];   // new production templates the catalog uses
+    v.catalog = PCAT.merge(v.catalog, v.catalog_known);   // new standard products appear for everyone; ones a business removed stay removed
     return v;
   }
   async function act(c, u, order_id, item_id, kind, text) {
@@ -118,6 +122,61 @@ module.exports = function installPress(h) {
     return { selling, invoiced: !!inv, est, actual, overhead_pct: ohp, est_overhead, actual_overhead, est_total, actual_total, est_profit: r2(selling - est_total), actual_profit: r2(selling - actual_total) };
   }
 
+  /* ---------------- product catalog (quick builder) ---------------- */
+  function cleanCatalog(list, tpls) {
+    const n = (x, max = 1e7) => { const v = Number(x); return v >= 0 && v <= max ? Math.round(v * 10000) / 10000 : 0; };
+    const keys = new Set();
+    const out = list.slice(0, 150).map((p, i) => {
+      const name = str(p.name, 80); if (!name) bad(`Product ${i + 1} needs a name`);
+      let key = String(p.key || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'p' + i; while (keys.has(key)) key += '-x'; keys.add(key);
+      const fields = (Array.isArray(p.fields) ? p.fields : []).slice(0, 15).map(f => ({ k: String(f.k || '').replace(/[^a-z0-9_]/gi, '').slice(0, 30) || 'f', label: str(f.label, 40) || 'Option', bn: str(f.bn, 40),
+        opts: (Array.isArray(f.opts) ? f.opts : String(f.opts || '').split('\n')).map(o => String(o).trim().slice(0, 80)).filter(Boolean).slice(0, 25), to: PCAT.COLS.includes(f.to) ? f.to : 'desc',
+        ...(f.type === 'num' ? { type: 'num', suffix: str(f.suffix, 20) } : {}), ...(f.def ? { def: str(f.def, 80) } : {}) })).filter(f => f.opts.length);
+      const pr = p.price || {};
+      const sn = (x, lo, hi) => { const v = Number(x); return v >= lo && v <= hi ? Math.round(v * 10000) / 10000 : 0; };   // ৳ / % can be negative (a cheaper choice)
+      const add = {}; for (const [k, v] of Object.entries(pr.add || {}).slice(0, 300)) if (sn(v, -1e6, 1e6)) add[String(k).slice(0, 140)] = sn(v, -1e6, 1e6);
+      const pct = {}; for (const [k, v] of Object.entries(pr.pct || {}).slice(0, 300)) if (sn(v, -100, 5000)) pct[String(k).slice(0, 140)] = sn(v, -100, 5000);
+      return { key, name, bn: str(p.bn, 80), icon: str(p.icon, 8) || '📦', group: str(p.group, 60) || 'Other', template: tpls.some(t => t.name === p.template) ? p.template : (tpls.find(t => t.name === 'Other') || tpls[0]).name,
+        unit: str(p.unit, 20) || 'pcs', qtys: (Array.isArray(p.qtys) ? p.qtys : String(p.qtys || '').split(/[ ,]+/)).map(Number).filter(x => x > 0).slice(0, 8), fields, on: p.on !== false,
+        design: ['inhouse', 'customer', 'none'].includes(p.design) ? p.design : 'inhouse', ...(p.pageField && fields.some(f => f.k === p.pageField) ? { pageField: p.pageField } : {}),
+        price: { tiers: (Array.isArray(pr.tiers) ? pr.tiers : []).slice(0, 8).map(t => ({ q: n(t.q), p: n(t.p) })).filter(t => t.q > 0), add, pct, page: n(pr.page), setup: n(pr.setup) },
+        price_src: p.price_src === 'market' ? 'market' : 'own' };
+    });
+    if (!out.length) bad('Keep at least one product');
+    return out;
+  }
+  /* quick builder: this business's most used products + this customer's recent jobs (tap to repeat) */
+  app.get('/api/press/builder-hints', can('press.view', 'press.orders'), wrap(async (req, res) => {
+    const cust = +req.query.customer_id || 0;
+    const popular = (await q(`SELECT k, COUNT(*)::int n FROM (
+        SELECT catalog_key k FROM press_items i JOIN press_orders o ON o.id=i.order_id WHERE i.catalog_key IS NOT NULL AND o.date > CURRENT_DATE - 365
+        UNION ALL SELECT it->>'catalog_key' FROM press_quotes x, jsonb_array_elements(x.items) it WHERE it->>'catalog_key' IS NOT NULL AND x.date > CURRENT_DATE - 365) z GROUP BY k ORDER BY n DESC LIMIT 8`)).map(r => r.k);
+    let jobs = [];
+    if (cust) {
+      const rows = await q(`SELECT * FROM (
+          SELECT o.date, o.order_no ref, i.product, i.catalog_key, i.specs, i.qty, i.unit, i.unit_price, i.template, i.size, i.paper, i.gsm, i.colour, i.sides, i.finishing, i.description, i.design_required, i.design_source
+            FROM press_items i JOIN press_orders o ON o.id=i.order_id WHERE o.customer_id=$1 AND NOT i.cancelled AND o.status<>'cancelled'
+          UNION ALL SELECT x.date, x.quote_no, it->>'product', it->>'catalog_key', COALESCE(it->'specs','{}'::jsonb), (it->>'qty')::numeric, it->>'unit', (it->>'unit_price')::numeric, it->>'template', it->>'size', it->>'paper', it->>'gsm', it->>'colour', it->>'sides', it->>'finishing', it->>'description',
+            COALESCE((it->>'design_required')::boolean, true), it->>'design_source'
+            FROM press_quotes x, jsonb_array_elements(x.items) it WHERE x.customer_id=$1) z ORDER BY date DESC LIMIT 40`, [cust]);
+      const seen = new Set();
+      for (const r of rows) { const k = `${r.product}|${r.description}|${r.size}|${r.paper}`.toLowerCase(); if (seen.has(k)) continue; seen.add(k); jobs.push(r); if (jobs.length >= 8) break; }
+    }
+    res.json({ popular, jobs });
+  }));
+  /* what this product sold for before — the price box suggests it */
+  app.get('/api/press/price-hints', can('press.view', 'press.orders'), wrap(async (req, res) => {
+    const product = str(req.query.product, 120), cust = +req.query.customer_id || 0;
+    if (!product) return res.json({ customer: [], any: [] });
+    const sql = (byCust) => `SELECT * FROM (
+        SELECT o.date, o.order_no ref, c.name customer, i.qty, i.unit_price, i.size, i.paper, i.gsm FROM press_items i JOIN press_orders o ON o.id=i.order_id JOIN customers c ON c.id=o.customer_id
+          WHERE NOT i.cancelled AND o.status<>'cancelled' AND lower(i.product)=lower($1) AND i.unit_price>0 ${byCust ? 'AND o.customer_id=$2' : ''}
+        UNION ALL SELECT x.date, x.quote_no, c.name, (it->>'qty')::numeric, (it->>'unit_price')::numeric, it->>'size', it->>'paper', it->>'gsm'
+          FROM press_quotes x JOIN customers c ON c.id=x.customer_id, jsonb_array_elements(x.items) it
+          WHERE lower(it->>'product')=lower($1) AND (it->>'unit_price')::numeric>0 ${byCust ? 'AND x.customer_id=$2' : ''}) z ORDER BY date DESC LIMIT 3`;
+    res.json({ customer: cust ? await q(sql(true), [product, cust]) : [], any: await q(sql(false), [product]) });
+  }));
+
   /* ---------------- settings ---------------- */
   app.get('/api/press/settings', wrap(async (req, res) => res.json({ ...(await pressSettings()), cost_cats: COST_CATS, store_cats: STORE_CATS, prod_status: PROD_STATUS, design_status: DESIGN_STATUS, void_cats: VOID_CATS })));
   app.put('/api/press/settings', can('settings', 'press.settings'), wrap(async (req, res) => {
@@ -134,6 +193,8 @@ module.exports = function installPress(h) {
     if (b.void_needs_approval !== undefined) v.void_needs_approval = !!b.void_needs_approval;
     if (v.overhead_pct > 100 || v.vat_pct > 100) bad('Overhead / VAT % must be 100 or less');
     if (b.quote_terms !== undefined) v.quote_terms = str(b.quote_terms, 2000);
+    if (b.catalog === 'reset') { v.catalog = PCAT.CATALOG; v.catalog_known = null; }
+    else if (Array.isArray(b.catalog)) { v.catalog = cleanCatalog(b.catalog, v.templates); v.catalog_known = [...new Set([...PCAT.CATALOG.map(p => p.key), ...v.catalog.map(p => p.key)])]; }
     await tx(async c => {
       await c.query(`INSERT INTO settings(key,value) VALUES('press',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(v)]);
       await audit(c, req.user, 'update', 'press_settings', null, { keys: Object.keys(b) });
@@ -143,6 +204,18 @@ module.exports = function installPress(h) {
   }));
 
   /* ================================ ORDERS ================================ */
+  /** the choices picked in the quick builder (size, pages, binding…) — kept so the product can be edited with the same taps */
+  function cleanSpecs(x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return {};
+    const o = {}; for (const [k, v] of Object.entries(x).slice(0, 30)) { const kk = String(k).slice(0, 40); if (v !== null && v !== undefined && v !== '') o[kk] = String(v).slice(0, 120); }
+    return o;
+  }
+  /** quotation: prices for other quantities ("1,000 pcs ৳x · 2,000 pcs ৳y") — the customer picks one when it becomes an order */
+  function cleanAlts(a, mainQty) {
+    if (!Array.isArray(a)) return [];
+    return a.slice(0, 5).map(x => ({ qty: +x.qty, unit_price: Number(x.unit_price || 0) })).filter(x => x.qty > 0 && x.unit_price >= 0 && x.qty !== +mainQty)
+      .map(x => ({ qty: qf(x.qty), unit_price: Math.round(x.unit_price * 10000) / 10000, total: r2(x.qty * x.unit_price) }));
+  }
   function cleanItem(it, tpls) {
     const product = str(it.product, 120); if (!product) bad('Product name is required for every product');
     const qty = num(it.qty, `${product}: quantity`);
@@ -156,13 +229,14 @@ module.exports = function installPress(h) {
       ins_binding: str(it.ins_binding, 500), ins_diecut: str(it.ins_diecut, 500), ins_other: str(it.ins_other, 500), notes: str(it.notes, 500),
       design_required: it.design_required !== false, design_source: it.design_source === 'customer' ? 'customer' : 'inhouse',
       planned_start: dateOrNull(it.planned_start), est_completion: dateOrNull(it.est_completion), est_cost: est, _steps: tpl ? tpl.steps : null,
+      specs: cleanSpecs(it.specs), catalog_key: str(it.catalog_key, 60), alts: cleanAlts(it.alts, qty),
     };
   }
   const ITEM_COLS = ['product', 'template', 'description', 'qty', 'unit', 'size', 'paper', 'gsm', 'colour', 'sides', 'finishing', 'unit_price', 'total', 'machine_id', 'plate_info', 'ins_printing', 'ins_lamination',
-    'ins_cutting', 'ins_binding', 'ins_diecut', 'ins_other', 'notes', 'design_required', 'design_source', 'planned_start', 'est_completion', 'est_cost'];
+    'ins_cutting', 'ins_binding', 'ins_diecut', 'ins_other', 'notes', 'design_required', 'design_source', 'planned_start', 'est_completion', 'est_cost', 'specs', 'catalog_key'];
   async function insertItem(c, orderId, sl, it) {
     const steps = (it._steps || ['Work', 'Submit to office']).map(n => ({ name: n, done: false }));
-    const vals = ITEM_COLS.map(k => (k === 'est_cost' ? JSON.stringify(it[k]) : it[k]));
+    const vals = ITEM_COLS.map(k => (k === 'est_cost' || k === 'specs' ? JSON.stringify(it[k] || {}) : it[k]));
     return (await c.query(`INSERT INTO press_items(order_id,sl,${ITEM_COLS.join(',')},steps,design_status) VALUES($1,$2,${ITEM_COLS.map((_, i) => '$' + (i + 3)).join(',')},$${ITEM_COLS.length + 3},$${ITEM_COLS.length + 4}) RETURNING *`,
       [orderId, sl, ...vals, JSON.stringify(steps), it.design_required ? 'Pending' : 'Approved'])).rows[0];
   }
@@ -319,7 +393,8 @@ module.exports = function installPress(h) {
       const qt = await loadQuote(c, u, +req.params.id, true);
       if (qt.status === 'Converted') bad('Already converted to an order');
       if (qt.status === 'Rejected') bad('A rejected quotation cannot become an order — set it back to Draft first');
-      const items = qt.items.map(it => cleanItem(it, ps.templates));
+      const pick = b.choose && typeof b.choose === 'object' ? b.choose : {};   // { itemIndex: altIndex } — the quantity the customer chose
+      const items = qt.items.map((it, i) => { const a = (it.alts || [])[+pick[i]]; return cleanItem(a ? { ...it, qty: a.qty, unit_price: a.unit_price, alts: [] } : { ...it, alts: [] }, ps.templates); });
       if (+qt.discount > 0) items[0].notes = [items[0].notes, `Quotation discount ৳${qt.discount} — apply on the final invoice`].filter(Boolean).join(' · ');
       const o = await createOrder(c, u, { customer_id: qt.customer_id, officer_id: qt.officer_id, order_type: b.order_type, deadline: b.deadline, instructions: str(b.instructions, 2000) || qt.subject, remarks: `From quotation ${qt.quote_no}`, advance: b.advance }, date, items, adv, ps);
       await c.query(`UPDATE press_orders SET quote_id=$1 WHERE id=$2`, [qt.id, o.id]);
@@ -1385,6 +1460,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_press_inv_order ON press_invoices(order_id)
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_pct NUMERIC(6,2) DEFAULT 0;
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_amount NUMERIC(14,2) DEFAULT 0;
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_method TEXT;
+ALTER TABLE press_items ADD COLUMN IF NOT EXISTS specs JSONB DEFAULT '{}';
+ALTER TABLE press_items ADD COLUMN IF NOT EXISTS catalog_key TEXT;
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS vat_adds BOOLEAN DEFAULT false;
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS net_total NUMERIC(14,2);
 ALTER TABLE press_invoices ADD COLUMN IF NOT EXISTS sd_amount NUMERIC(14,2) DEFAULT 0;

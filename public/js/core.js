@@ -515,6 +515,7 @@ const NAV = [
   { id: 'press-invoices', label: 'Invoices', icon: 'register', perm: ['press.view', 'press.invoice'], sec: 'press' },
   { id: 'section-report/press', label: 'Press Daily Report', icon: 'chart', perm: ['reports'], sec: 'press' },
   { id: 'press-materials', label: 'Customer Materials', icon: 'layers', perm: ['press.view', 'press.orders', 'press.store'], group: 'Press tools', sec: 'press' },
+  { id: 'press-catalog', label: 'Products & Prices', icon: 'box', perm: ['press.view', 'press.orders', 'settings', 'press.settings'], group: 'Press tools', sec: 'press' },
   { id: 'press-calc', label: 'Paper Calculator', icon: 'chart', perm: ['press.view', 'press.orders'], group: 'Press tools', sec: 'press' },
   { id: 'press-machines', label: 'Machines', icon: 'print', perm: ['press.view', 'press.machines'], group: 'Press tools', sec: 'press' },
   { id: 'press-suppliers', label: 'Suppliers & Outsourcing', icon: 'users', perm: ['press.suppliers', 'press.store'], group: 'Press tools', sec: 'press' },

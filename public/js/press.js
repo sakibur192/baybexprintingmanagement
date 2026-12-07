@@ -1,7 +1,7 @@
 /* PRINTING PRESS — orders, order sheet, design, production, store, issue/return, delivery (A5), final invoice (A4), costing */
 'use strict';
 let PS = null;   // press settings (templates, paper sizes…)
-async function pressSet(force) { if (!PS || force) PS = await GET('/api/press/settings'); return PS; }
+async function pressSet(force) { if (!PS || force) PS = await GET('/api/press/settings'); App.pressPS = PS; return PS; }
 const qn = n => nf0.format(Math.round((+n || 0) * 1000) / 1000);
 const OSTAT = { pending: ['Pending', 'gray'], in_production: ['In production', ''], ready: ['Ready', 'teal'], partial_delivery: ['Partly delivered', 'orange'], delivered: ['Delivered', 'green'], invoiced: ['Invoiced', 'green'], cancelled: ['Cancelled', 'red'] };
 const oTag = s => `<span class="tag ${(OSTAT[s] || [0, 'gray'])[1]}">${(OSTAT[s] || [s])[0]}</span>`;
@@ -156,8 +156,12 @@ App.pages['press-orders'] = {
         <label class="check" style="margin-left:8px"><input type="checkbox" id="ovd" ${f.overdue ? 'checked' : ''}> Overdue only</label></div>
         <div class="row"></div></div>
       <div class="seg mb" id="ost">${[['', 'All', rows.length], ...Object.entries(OSTAT).map(([k, [l]]) => [k, l, cnt(k)])].map(([k, l, n]) => `<button type="button" data-s="${k}" class="${k === f.status ? 'on' : ''}">${l} ${n ? `<b>${n}</b>` : ''}</button>`).join('')}</div>
-      <div class="panel"><div id="otbl"></div></div>`;
+      <div class="panel"><div id="otbl" class="dt-desk"></div><div class="mcards" id="ocards"></div></div>`;
     const shown = f.status ? rows.filter(r => r.status === f.status) : rows;
+    $('#ocards', v).innerHTML = shown.length ? shown.map(r => `<div class="mcard ${r.status === 'cancelled' ? 'void' : ''}" data-oid="${r.id}"><div class="r1"><b>${esc(r.order_no)}</b>${oTag(r.status)}</div>
+        <div class="r2"><b>${esc(r.customer)}</b> · ${esc(r.products || '')}</div>
+        <div class="r3"><span class="sub">${fdate(r.date)}${r.deadline ? ` → ${fdate(r.deadline)}` : ''}${r.overdue ? ' <span class="tag red">Overdue</span>' : ''}</span><b>${tk(r.total)}</b></div>${progress(+r.qty_delivered, +r.qty_total)}</div>`).join('') : '<div class="empty">No orders in this period</div>';
+    $('#ocards', v).onclick = e => { const c = e.target.closest('[data-oid]'); if (c) App.go('press-orders/' + c.dataset.oid); };
     dataTable($('#otbl', v), shown.map(r => ({ ...r, _cls: r.status === 'cancelled' ? 'void' : '' })), [
       { k: 'order_no', label: 'Order', f: r => `<b>${esc(r.order_no)}</b>${r.quick ? ' <span class="tag gray">counter</span>' : ''}<div class="sub">${fdate(r.date)}</div>` },
       { k: 'customer', label: 'Customer', f: r => `${esc(r.customer)}<div class="sub">${esc(r.phone || '')}</div>` },
@@ -178,49 +182,41 @@ App.pages['press-orders'] = {
   /* ---------- create / edit order ---------- */
   async form(v, id) {
     const [ps, machines, o] = await Promise.all([pressSet(true), GET('/api/press/machines'), id ? GET('/api/press/orders/' + id) : null]);
-    let cust = o ? o.customer : (this.prefill?.customer || null); this.prefill = null;
-    const items = o ? o.items.filter(i => !i.cancelled).map(i => ({ ...i })) : [{ product: '', template: defaultTpl(ps), qty: '', unit: 'pcs', unit_price: '', design_required: true, design_source: 'inhouse', est_cost: {} }];
+    let cust = o ? o.customer : (this.prefill?.customer || null);
+    const items = o ? o.items.filter(i => !i.cancelled).map(i => ({ ...i })) : (this.prefill?.items || []);
     const officers = App.meta.users;
     v.innerHTML = `<div class="head"><button class="btn ghost" onclick="history.back()">← Back</button><div class="sub">${o ? 'Editing ' + esc(o.order_no) : 'Stock does not change when an order is created — only Material Issue takes stock out'}</div></div>
-      ${o ? '' : helpTip('order-form', '<b>নতুন অর্ডার:</b> কাস্টমার বাছুন → পণ্যের নাম, পরিমাণ ও দাম দিন → <b>Create order</b>। বাকি সব ঘর ঐচ্ছিক — পরে Edit করেও দেওয়া যায়। অর্ডার দিলে স্টক কমে না।')}
+      ${o ? '' : helpTip('order-form', '<b>নতুন অর্ডার — ৩ ধাপ:</b> ১) কাস্টমার বাছুন ২) প্রোডাক্টের টাইলে চাপুন, সাইজ / কাগজ / পরিমাণ বেছে নিন — দাম নিজে বসে যাবে ৩) <b>Create order</b>। অর্ডার দিলে স্টক কমে না।')}
       <div class="panel"><div id="oh"><div class="form f4">
-        <div class="field span2">Customer <span class="req">*</span><div id="ocp"></div></div>${field('Order date', dateInput('date', o?.date), '', 'খাতা থেকে তুললে খাতার তারিখ দিন')}${field('Delivery deadline', `<input type="date" name="deadline" value="${o?.deadline || ''}">`)}
-        ${o ? '' : field('Advance received (৳)', `<input type="number" min="0" step="0.01" name="adv" value="0">`)}${o ? '' : field('Advance method', `<select name="adv_method">${App.meta.payment_methods.map(m => opt(m, m)).join('')}</select>`)}</div>
-        <details class="fold" ${o && (o.instructions || o.remarks) ? 'open' : ''}><summary>More (order type, marketing officer, instructions) — optional</summary><div class="form f4 mt">
+        <div class="field span2">Customer <span class="req">*</span><div id="ocp"></div></div>
+        <div class="field span2">Delivery deadline <span class="hint">ডেলিভারির তারিখ</span><div class="pb-chips" id="odl">${[[1, 'Tomorrow'], [3, '3 days'], [7, '1 week'], [15, '15 days']].map(([d, l]) => `<button type="button" class="chip" data-dd="${d}">${l}</button>`).join('')}<input type="date" name="deadline" value="${o?.deadline || ''}" style="width:auto"></div></div>
+        ${o ? '' : `<div class="field span2">Advance received <span class="hint">অগ্রিম (ঐচ্ছিক)</span><div class="row" style="gap:8px"><input type="number" min="0" step="0.01" name="adv" value="" placeholder="৳ 0" style="flex:1"><select name="adv_method" style="width:auto">${App.meta.payment_methods.map(m => opt(m, m)).join('')}</select></div></div>`}</div>
+        <details class="fold" ${o && (o.instructions || o.remarks) ? 'open' : ''}><summary>More — order date, type, officer, instructions (optional)</summary><div class="form f4 mt">
+        ${field('Order date', dateInput('date', o?.date), '', 'খাতা থেকে তুললে খাতার তারিখ দিন')}
         ${field('Order type', `<select name="order_type">${ps.order_types.map(t => opt(t, t, o?.order_type)).join('')}</select>`)}
         ${field('Marketing officer', `<select name="officer_id">${officers.map(u => opt(u.id, u.full_name, o ? o.officer_id : App.user.id)).join('')}</select>`)}
         ${field('Special instructions', `<input name="instructions" value="${esc(o?.instructions || '')}">`, 'span2')}
         ${field('Remarks', `<input name="remarks" value="${esc(o?.remarks || '')}">`, 'span4')}</div></details></div></div>
-      <div class="panel"><div class="head"><div><h2>Products in this order</h2><div class="sub">Each product has its own design, production, delivery and cost</div></div><button class="btn sm ghost" id="oadd">${ICON.plus} Add product</button></div><div id="oitems"></div>
-        <div class="row mt" style="justify-content:flex-end"><div style="min-width:240px;border:1px solid var(--line);border-radius:12px;padding:10px 14px"><div class="row" style="justify-content:space-between;font-size:20px;font-weight:800"><span>Order total</span><span id="otot">৳ 0</span></div></div></div>
-        <div class="actions"><button class="btn" id="osave">${ICON.check} ${o ? 'Save changes' : 'Create order'}</button></div></div>`;
-    custPicker($('#ocp', v), { value: cust, onPick: c => (cust = c) });
+      <div class="panel"><div class="head"><div><h2>Products</h2><div class="sub">প্রোডাক্ট — টাইলে চাপুন, তারপর পছন্দগুলো বেছে নিন</div></div></div><div id="oitems"></div><div id="opick"></div></div>
+      <div class="stickybar"><div><small>Order total</small><b id="otot">৳ 0</b></div><button class="btn big" id="osave">${ICON.check} ${o ? 'Save changes' : 'Create order'}</button></div>`;
+    custPicker($('#ocp', v), { value: cust, onPick: c => { cust = c; if (!items.length) draw(); } });
+    $$('#odl [data-dd]', v).forEach(b => b.onclick = () => { $('[name=deadline]', v).value = addDays(App.today, +b.dataset.dd); $$('#odl [data-dd]', v).forEach(x => x.classList.toggle('on', x === b)); });
     const COST = ps.cost_cats;
+    const more = (it, i) => `<details class="fold"><summary>More — machine, design dates, order sheet instructions${can('press.costing') || !id ? ', estimated cost' : ''} (optional)</summary>
+        <div class="form f4 mt">${field('Machine', `<select data-k="machine_id"><option value="">—</option>${machines.filter(m => m.active || m.id === it.machine_id).map(m => opt(m.id, m.name, it.machine_id)).join('')}</select>`)}
+          ${field('Production steps', `<select data-k="template">${ps.templates.map(t => opt(t.name, t.name, it.template)).join('')}</select>`)}
+          ${field('Planned start', `<input type="date" data-k="planned_start" value="${it.planned_start || ''}">`)}${field('Estimated completion', `<input type="date" data-k="est_completion" value="${it.est_completion || ''}">`)}</div>
+        <div class="form f2 mt">${[['plate_info', 'Plate information'], ['ins_printing', 'Printing instructions'], ['ins_lamination', 'Lamination instructions'], ['ins_cutting', 'Cutting instructions'], ['ins_binding', 'Binding instructions'], ['ins_diecut', 'Die cutting instructions'], ['ins_other', 'Other finishing'], ['notes', 'Special notes']].map(([k, l]) => field(l, `<input data-k="${k}" value="${esc(it[k] || '')}">`)).join('')}</div>
+        ${can('press.costing') || !id ? `<div class="sub mt">Estimated cost (for profit / loss)</div><div class="form f4">${Object.entries(COST).map(([k, l]) => field(l, `<input type="number" min="0" step="any" data-c="${k}" value="${(it.est_cost || {})[k] || ''}">`)).join('')}</div>` : ''}</details>`;
     const draw = () => {
-      $('#oitems', v).innerHTML = items.map((it, i) => `<details class="kpi" style="margin-bottom:10px" ${i === items.length - 1 || !it.product ? 'open' : ''} data-i="${i}"><summary style="cursor:pointer;font-weight:700;display:flex;justify-content:space-between;gap:10px">
-          <span>${i + 1}. ${esc(it.product || 'New product')} ${it.qty ? `× ${qn(it.qty)}` : ''}</span><span class="row" style="gap:8px"><b data-lt>${tk((+it.qty || 0) * (+it.unit_price || 0))}</b>${items.length > 1 ? `<button type="button" class="btn xs ghost" data-rm="${i}" style="color:var(--danger)">✕</button>` : ''}</span></summary>
-        <div class="form f4 mt">
-          ${field('Product name <span class="req">*</span>', `<input data-k="product" value="${esc(it.product || '')}" placeholder="e.g. Leaflet, Diary, Medicine box">`)}
-          ${field('Quantity <span class="req">*</span>', `<input type="number" min="0" step="any" data-k="qty" value="${esc(it.qty ?? '')}">`)}${field('Unit price (৳)', `<input type="number" min="0" step="any" data-k="unit_price" value="${esc(it.unit_price ?? '')}">`)}
-          ${field('Product type', `<select data-k="template">${ps.templates.map(t => opt(t.name, t.name, it.template)).join('')}</select>`, '', 'কাজের ধাপগুলো এখান থেকে আসে')}
-          ${field('Size', `<input data-k="size" value="${esc(it.size || '')}" placeholder="A4 / 8.5×11 in">`)}${field('Paper / board', `<input data-k="paper" value="${esc(it.paper || '')}" placeholder="Offset, Art card…">`)}
-          ${field('GSM', `<input data-k="gsm" value="${esc(it.gsm || '')}">`)}${field('Printing colour', `<input data-k="colour" value="${esc(it.colour || '')}" placeholder="4 colour / 1 colour">`)}
-        </div>
-        <details class="fold"><summary>More details (side, machine, finishing, design, dates) — optional</summary><div class="form f4 mt">
-          ${field('Unit', `<input data-k="unit" value="${esc(it.unit || 'pcs')}">`)}${field('Side', `<select data-k="sides">${['', 'One side', 'Two side'].map(x => opt(x, x || '—', it.sides)).join('')}</select>`)}
-          ${field('Machine', `<select data-k="machine_id"><option value="">—</option>${machines.filter(m => m.active || m.id === it.machine_id).map(m => opt(m.id, m.name, it.machine_id)).join('')}</select>`)}
-          ${field('Finishing', `<input data-k="finishing" value="${esc(it.finishing || '')}" placeholder="Lamination, die cut, binding…">`)}
-          ${field('Description', `<input data-k="description" value="${esc(it.description || '')}">`, 'span2')}
-          ${field('Design', `<select data-k="design_mode"><option value="inhouse" ${it.design_required !== false && it.design_source !== 'customer' ? 'selected' : ''}>Our designer makes it</option><option value="customer" ${it.design_required !== false && it.design_source === 'customer' ? 'selected' : ''}>Customer gives design (needs approval)</option><option value="none" ${it.design_required === false ? 'selected' : ''}>No design (service / customer material)</option></select>`, 'span2')}
-          ${field('Planned start', `<input type="date" data-k="planned_start" value="${it.planned_start || ''}">`)}${field('Estimated completion', `<input type="date" data-k="est_completion" value="${it.est_completion || ''}">`)}
-        </div></details>
-        <details class="fold"><summary>Order sheet instructions (plate, printing, lamination, cutting, binding…) — optional</summary><div class="form f2 mt">
-          ${[['plate_info', 'Plate information'], ['ins_printing', 'Printing instructions'], ['ins_lamination', 'Lamination instructions'], ['ins_cutting', 'Cutting instructions'], ['ins_binding', 'Binding instructions'], ['ins_diecut', 'Die cutting instructions'], ['ins_other', 'Other finishing'], ['notes', 'Special notes']].map(([k, l]) => field(l, `<input data-k="${k}" value="${esc(it[k] || '')}">`)).join('')}</div></details>
-        ${can('press.costing') || !id ? `<details class="fold"><summary>Estimated cost (for profit / loss) — optional</summary><div class="form f4 mt">
-          ${Object.entries(COST).map(([k, l]) => field(l, `<input type="number" min="0" step="any" data-c="${k}" value="${(it.est_cost || {})[k] || ''}">`)).join('')}</div></details>` : ''}
-      </details>`).join('');
+      $('#oitems', v).innerHTML = items.map((it, i) => PB.card(it, i, { ps, extra: more(it, i), canRemove: !it.id || items.length > 1 })).join('');
+      const pk = $('#opick', v);
+      if (!items.length) { pk.innerHTML = '<div class="pb-ask">What are you printing? <small>কী ছাপাবেন?</small></div><div id="ogrid"></div>'; const g = () => PB.grid($('#ogrid', pk), ps, p => add(p), { hints: h, customer: cust, onRepeat: j => add(null, j) }); let h = null; g(); PB.hints(cust).then(x => { h = x; if (!items.length && $('#ogrid', v)) g(); }); }
+      else pk.innerHTML = `<button type="button" class="pb-addmore" id="oadd">${ICON.plus} Add another product <small>আরেকটা প্রোডাক্ট</small></button>`;
+      if ($('#oadd', v)) $('#oadd', v).onclick = () => add();
       tot();
     };
+    const add = async (p, job) => { const it = await PB.open({ ps, product: p, item: job || null, asNew: !!job, customer: cust, addLabel: 'Add to order' }); if (it) { items.push(it); draw(); } };
     const tot = () => { $('#otot', v).textContent = tk(items.reduce((s, it) => s + (+it.qty || 0) * (+it.unit_price || 0), 0)); };
     $('#oitems', v).addEventListener('input', e => {
       const box = e.target.closest('[data-i]'); if (!box) return; const it = items[+box.dataset.i];
@@ -228,19 +224,21 @@ App.pages['press-orders'] = {
         const k = e.target.dataset.k;
         if (k === 'design_mode') { it.design_required = e.target.value !== 'none'; it.design_source = e.target.value === 'customer' ? 'customer' : 'inhouse'; }
         else it[k] = e.target.value;
-        if (k === 'qty' || k === 'unit_price') { $('[data-lt]', box).textContent = tk((+it.qty || 0) * (+it.unit_price || 0)); tot(); }
-        if (k === 'product') $('summary span', box).firstChild.textContent = `${+box.dataset.i + 1}. ${it.product || 'New product'} `;
-        if (k === 'template') it._tplPicked = true;
-        if (k === 'product' && !it._tplPicked && !it.id) { const g = guessTemplate(it.product, ps.templates); if (g && g !== it.template) { it.template = g; const sel = $('[data-k=template]', box); if (sel) sel.value = g; } }
+
       }
       if (e.target.dataset.c) { it.est_cost = { ...(it.est_cost || {}), [e.target.dataset.c]: e.target.value }; }
     });
-    $('#oitems', v).addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { e.preventDefault(); items.splice(+b.dataset.rm, 1); draw(); } });
-    $('#oadd', v).onclick = () => { items.push({ product: '', template: defaultTpl(ps), qty: '', unit: 'pcs', unit_price: '', design_required: true, est_cost: {} }); draw(); };
+    $('#oitems', v).addEventListener('click', async e => {
+      const b = e.target.closest('[data-rm]'), ed = e.target.closest('[data-ed]');
+      if (b) { e.preventDefault(); items.splice(+b.dataset.rm, 1); draw(); }
+      if (ed) { const i = +ed.dataset.ed, it = await PB.open({ ps, item: items[i], customer: cust, quote: true }); if (it) { items[i] = it; draw(); } }
+    });
+    this.prefill = null;
     const key = uid();
     $('#osave', v).onclick = () => busy($('#osave', v), async () => {
       if (!cust) { toast('Select a customer', '', 'warn'); return; }
       const h = formData($('#oh', v));
+      if (!items.length) { toast('Add at least one product', 'Tap a product tile', 'warn'); return; }
       if (items.some(i => !String(i.product || '').trim() || !(+i.qty > 0))) { toast('Every product needs a name and quantity', '', 'warn'); return; }
       const body = { ...h, customer_id: cust.id, items: items.map(i => ({ ...i, machine_id: i.machine_id || null })) };
       if (!o && +h.adv > 0) body.advance = { amount: h.adv, method: h.adv_method };
@@ -253,36 +251,45 @@ App.pages['press-orders'] = {
   /* ---------- counter job (walk-in: deliver + invoice now) ---------- */
   async counter(v) {
     const [ps, store] = await Promise.all([pressSet(), GET('/api/store/items')]);
-    let cust = null; const lines = [{ product: '', template: (ps.templates.find(t => /ID/i.test(t.name)) || ps.templates[0]).name, qty: 1, unit_price: '' }], mats = [];
+    let cust = null; const lines = [], mats = [];
     v.innerHTML = `<div class="head"><button class="btn ghost" onclick="history.back()">← Back</button><div class="sub">Walk-in / ready job: order, delivery challan and final invoice are made together — ID cards, lamination, binding, cutting…</div></div>
       ${helpTip('counter-job', '<b>কাউন্টার জব:</b> দোকানে দাঁড়িয়ে যে কাজ সাথে সাথে দেওয়া হয় (ID কার্ড, লেমিনেশন, বাইন্ডিং)। একবার Save করলেই অর্ডার, চালান ও ইনভয়েস তিনটিই হয়ে যাবে। ব্যবহার করা ফিল্ম/কাগজ নিচে দিলে স্টোর থেকে কমবে।')}
-      <div class="panel"><div class="form f4" id="qh"><div class="field span2">Customer <span class="req">*</span><div id="qcp"></div></div>${field('Date', dateInput())}${field('Received by', `<input name="receiver">`)}${field('Remarks', `<input name="remarks">`, 'span4')}</div></div>
-      <div class="grid g2"><div class="panel"><div class="head"><h2>Jobs</h2><button class="btn sm ghost" id="qadd">${ICON.plus} Add</button></div><div id="ql"></div></div>
+      <div class="panel"><div id="qh"><div class="form f4"><div class="field span4">Customer <span class="req">*</span><div id="qcp"></div></div></div>
+        <details class="fold"><summary>Date, received by, remarks — optional</summary><div class="form f4 mt">${field('Date', dateInput())}${field('Received by', `<input name="receiver">`)}${field('Remarks', `<input name="remarks">`, 'span2')}</div></details></div></div>
+      <div class="grid g2"><div class="panel"><div class="head"><div><h2>Jobs</h2><div class="sub">কাজ — টাইলে চাপুন</div></div></div><div id="ql"></div><div id="qlpick"></div></div>
         <div class="panel"><div class="head"><div><h2>Materials used (from store)</h2><div class="sub">optional — film, paper… taken out of stock with an issue slip</div></div><button class="btn sm ghost" id="madd">${ICON.plus} Add</button></div><div id="ml"></div></div></div>
       <div class="panel"><div class="row" style="justify-content:flex-end;gap:14px;align-items:flex-end">${field('Discount (৳)', `<input type="number" min="0" step="any" id="qdisc" value="0" style="width:130px">`)}
-        ${field('Paid now (৳)', `<input type="number" min="0" step="any" id="qpaid" value="0" style="width:130px">`)}${field('Method', `<select id="qmeth">${App.meta.payment_methods.map(m => opt(m, m)).join('')}</select>`)}
-        <div style="min-width:220px;border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:20px;font-weight:800" class="row"><span style="flex:1">Total</span><span id="qtot">৳ 0</span></div></div>
-        <div class="actions"><button class="btn" id="qsave">${ICON.check} Save & make invoice</button></div></div>`;
-    custPicker($('#qcp', v), { onPick: c => (cust = c) });
+        ${field('Paid now (৳)', `<span class="row" style="gap:6px"><input type="number" min="0" step="any" id="qpaid" value="0" style="width:130px"><button type="button" class="chip" id="qfull">Paid in full</button></span>`)}${field('Method', `<select id="qmeth">${App.meta.payment_methods.map(m => opt(m, m)).join('')}</select>`)}
+</div></div>
+      <div class="stickybar"><div><small>Total</small><b id="qtot">৳ 0</b></div><button class="btn big green" id="qsave">${ICON.check} Save & make invoice</button></div>`;
+    custPicker($('#qcp', v), { onPick: c => { cust = c; if (!lines.length) drawL(); } });
     const tot = () => { const s = lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_price || 0), 0) - (+$('#qdisc', v).value || 0); $('#qtot', v).textContent = tk(Math.max(0, s)); };
-    const drawL = () => { $('#ql', v).innerHTML = lines.map((l, i) => `<div class="form f4 kpi" style="margin-bottom:8px" data-l="${i}">${field('Job', `<input data-k="product" value="${esc(l.product)}" placeholder="PVC ID card, Lamination…">`)}
-        ${field('Type', `<select data-k="template">${ps.templates.map(t => opt(t.name, t.name, l.template)).join('')}</select>`)}${field('Qty', `<input type="number" min="0" step="any" data-k="qty" value="${esc(l.qty)}">`)}
-        ${field('Unit price', `<input type="number" min="0" step="any" data-k="unit_price" value="${esc(l.unit_price)}">`)}${field('Size', `<input data-k="size" value="${esc(l.size || '')}">`)}${field('Description', `<input data-k="description" value="${esc(l.description || '')}">`, 'span2')}
-        <div class="field" style="align-self:end;text-align:right">${lines.length > 1 ? `<button class="btn xs ghost" data-rm="${i}" style="color:var(--danger)">✕</button>` : ''}</div></div>`).join(''); tot(); };
+    const SERV = ['Services & counter'];
+    const addJob = async (p, job) => { const it = await PB.open({ ps, product: p, item: job || null, asNew: !!job, customer: cust, groups: SERV, addLabel: 'Add job' }); if (it) { lines.push(it); drawL(); } };
+    const drawL = () => {
+      $('#ql', v).innerHTML = lines.map((l, i) => PB.card(l, i, { ps })).join('');
+      const pk = $('#qlpick', v);
+      if (!lines.length) { pk.innerHTML = '<div id="qlgrid"></div>'; const g = () => PB.grid($('#qlgrid', pk), ps, p => addJob(p), { groups: SERV, compact: true, hints: h, customer: cust, onRepeat: j => addJob(null, j) }); let h = null; g(); PB.hints(cust).then(x => { h = x; if (!lines.length && $('#qlgrid', v)) g(); }); }
+      else pk.innerHTML = `<button type="button" class="pb-addmore" id="qadd">${ICON.plus} Add another job</button>`;
+      if ($('#qadd', v)) $('#qadd', v).onclick = () => addJob();
+      tot();
+    };
     const drawM = () => { $('#ml', v).innerHTML = mats.length ? mats.map((m, i) => `<div class="form f2" style="margin-bottom:6px" data-m="${i}">${field('Material', `<select data-k="item_id"><option value="">—</option>${store.filter(s => s.active).map(s => opt(s.id, `${s.name} (${qn(s.balance)} ${s.unit})`, m.item_id)).join('')}</select>`)}
         ${field('Qty', `<span class="row"><input type="number" min="0" step="any" data-k="qty" value="${esc(m.qty || '')}"><button class="btn xs ghost" data-mrm="${i}" style="color:var(--danger)">✕</button></span>`)}</div>`).join('') : '<div class="empty">No material taken from store</div>'; };
-    $('#ql', v).addEventListener('input', e => { const b = e.target.closest('[data-l]'); if (b && e.target.dataset.k) { const ln = lines[+b.dataset.l], k = e.target.dataset.k; ln[k] = e.target.value; if (k === 'template') ln._tplPicked = true;
-      if (k === 'product' && !ln._tplPicked) { const g = guessTemplate(ln.product, ps.templates); const sel = $('[data-k=template]', b); if (g && sel) { ln.template = g; sel.value = g; } } tot(); } });
-    $('#ql', v).addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { lines.splice(+b.dataset.rm, 1); drawL(); } });
+    $('#ql', v).addEventListener('click', async e => {
+      const b = e.target.closest('[data-rm]'), ed = e.target.closest('[data-ed]');
+      if (b) { lines.splice(+b.dataset.rm, 1); drawL(); }
+      if (ed) { const i = +ed.dataset.ed, it = await PB.open({ ps, item: lines[i], customer: cust }); if (it) { lines[i] = it; drawL(); } }
+    });
     $('#ml', v).addEventListener('input', e => { const b = e.target.closest('[data-m]'); if (b && e.target.dataset.k) mats[+b.dataset.m][e.target.dataset.k] = e.target.value; });
     $('#ml', v).addEventListener('click', e => { const b = e.target.closest('[data-mrm]'); if (b) { mats.splice(+b.dataset.mrm, 1); drawM(); } });
-    $('#qadd', v).onclick = () => { lines.push({ product: '', template: lines[0].template, qty: 1, unit_price: '' }); drawL(); };
     $('#madd', v).onclick = () => { mats.push({ item_id: '', qty: '' }); drawM(); };
     $('#qdisc', v).oninput = tot;
+    $('#qfull', v).onclick = () => { $('#qpaid', v).value = Math.max(0, r2(lines.reduce((a, l) => a + (+l.qty || 0) * (+l.unit_price || 0), 0) - (+$('#qdisc', v).value || 0))); };
     const key = uid();
     $('#qsave', v).onclick = () => busy($('#qsave', v), async () => {
       if (!cust) { toast('Select a customer', '', 'warn'); return; }
-      if (lines.some(l => !String(l.product).trim() || !(+l.qty > 0))) { toast('Every job needs a name and quantity', '', 'warn'); return; }
+      if (!lines.length) { toast('Add a job', 'Tap a tile — ID card, lamination…', 'warn'); return; }
       const h = formData($('#qh', v));
       const r = await POST('/api/press/quick', { ...h, customer_id: cust.id, items: lines, materials: mats, discount: $('#qdisc', v).value, paid_amount: $('#qpaid', v).value, payment_method: $('#qmeth', v).value }, { idemKey: key });
       toast('Saved', `${r.order_no} · ${r.inv_no}`); App.go('press-invoices/' + r.invoice_id);
@@ -307,7 +314,7 @@ App.pages['press-orders'] = {
           <button class="btn ghost" id="osheet">${ICON.print} Order sheet</button>
           ${can('payments') && o.status !== 'cancelled' ? `<button class="btn green" id="opay">${ICON.money} Payment</button>` : ''}
           ${can('press.orders', 'invoice.cancel') && !['invoiced', 'cancelled'].includes(o.status) ? `<button class="btn ghost" id="ocan" style="color:var(--danger)">Cancel order</button>` : ''}</div></div>
-      <div class="stats stagger" style="grid-template-columns:repeat(5,1fr)">
+      <div class="stats stagger s5">
         <div class="stat"><small>Customer</small><b style="font-size:16px"><a href="#/customers/${o.customer.id}">${esc(o.customer.name)}</a></b><div class="foot">${esc(o.customer.phone || '')}</div></div>
         <div class="stat"><small>Order date · deadline</small><b style="font-size:16px">${fdate(o.date)}</b><div class="foot">Deadline ${fdate(o.deadline) || '—'}</div></div>
         <div class="stat" style="--c:var(--blue)"><small>Order value</small><b>${tk(o.total)}</b><div class="foot">${live.length} product(s) · ${esc(o.order_type || '')}</div></div>
@@ -325,8 +332,11 @@ App.pages['press-orders'] = {
     await this['t_' + this.tab](pane, o, live);
   },
   t_overview(el, o, live) {
-    el.innerHTML = `<div class="panel"><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Product</th><th class="n">Qty</th><th>Design</th><th>Production</th><th>Delivered</th><th class="n">Unit price</th><th class="n">Total</th></tr></thead><tbody>
-      ${o.items.map((i, k) => `<tr class="${i.cancelled ? 'void' : ''}"><td>${k + 1}</td><td><b>${esc(i.product)}</b><div class="sub">${esc([i.size, i.paper && `${i.paper} ${i.gsm || ''}`, i.colour, i.sides].filter(Boolean).join(' · '))}</div></td>
+    el.innerHTML = `<div class="panel"><div class="mcards">${o.items.map(i => `<div class="mcard ${i.cancelled ? 'void' : ''}" style="cursor:default"><div class="r1"><b>${esc(PB.find(App.pressPS || {}, i.catalog_key)?.icon || '')} ${esc(i.product)}</b><b>${tk(i.total)}</b></div>
+        <div class="r2">${esc(PB.summary(i))}</div><div class="r3"><span>${qn(i.qty)} ${esc(i.unit)} × ${nf2.format(i.unit_price)}</span><span>${dTag(i.design_status, i.design_required)} ${pTag(i.prod_status)}</span></div>
+        <div class="small">Delivered ${qn(i.delivered)} / ${qn(i.qty)}${progress(i.delivered, +i.qty)}</div></div>`).join('')}</div>
+      <div class="tbl-wrap dt-desk"><table><thead><tr><th>#</th><th>Product</th><th class="n">Qty</th><th>Design</th><th>Production</th><th>Delivered</th><th class="n">Unit price</th><th class="n">Total</th></tr></thead><tbody>
+      ${o.items.map((i, k) => `<tr class="${i.cancelled ? 'void' : ''}"><td>${k + 1}</td><td><b>${esc(i.product)}</b><div class="sub">${esc(PB.summary(i))}</div></td>
         <td class="n">${qn(i.qty)} ${esc(i.unit)}</td><td>${dTag(i.design_status, i.design_required)}</td><td>${pTag(i.prod_status)}<div class="sub">${(i.steps || []).filter(s => s.done).length}/${(i.steps || []).length} steps</div></td>
         <td><span class="small">${qn(i.delivered)} / ${qn(i.qty)}</span>${progress(i.delivered, +i.qty)}</td><td class="n">${nf2.format(i.unit_price)}</td><td class="n">${tk(i.total)}</td></tr>`).join('')}</tbody></table></div>
       ${o.instructions ? `<div class="note mt">${esc(o.instructions)}</div>` : ''}</div>
@@ -983,10 +993,20 @@ App.pages['press-settings'] = {
 /* ===================== QUOTATIONS ===================== */
 const QSTAT = { Draft: 'gray', Sent: 'blue', Accepted: 'green', Rejected: 'red', Converted: 'purple', Expired: 'orange' };
 const qStatus = x => x.expired ? 'Expired' : x.status;
+/** BD mobile → WhatsApp number (01XXXXXXXXX → 8801XXXXXXXXX) */
+const waNo = p => { const d = String(p || '').replace(/\D/g, ''); return d.startsWith('880') ? d : d.startsWith('0') ? '88' + d : d; };
+/** short quotation text for WhatsApp / SMS */
+function quoteText(x) {
+  const c = App.meta.settings.company || {};
+  return `${c.name || ''} — Quotation ${x.quote_no}\n` + x.items.map((i, k) => `${k + 1}. ${i.product} (${PB.summary(i)}) — ${qn(i.qty)} ${i.unit || ''} × ৳${nf2.format(i.unit_price)} = ৳${nf2.format(i.total)}` + (i.alts || []).map(a => `\n   or ${qn(a.qty)} ${i.unit || ''} × ৳${nf2.format(a.unit_price)} = ৳${nf2.format(a.qty * a.unit_price)}`).join('')).join('\n')
+    + `${+x.discount ? `\nDiscount: ৳${nf2.format(x.discount)}` : ''}\nTotal: ৳${nf2.format(x.total)}\nValid until ${fdate(x.valid_until)}${c.phone ? `\n${c.phone}` : ''}`;
+}
 function quoteDoc(x) {
   const c = App.meta.settings.company || {};
-  const rows = x.items.map((i, k) => `<tr><td>${k + 1}</td><td><b>${esc(i.product)}</b><div class="muted">${esc([i.description, i.size, i.paper && `${i.paper}${i.gsm ? ' ' + i.gsm + ' GSM' : ''}`, i.colour, i.sides, i.finishing].filter(Boolean).join(' · '))}</div></td>
-    <td class="n">${qn(i.qty)} ${esc(i.unit || '')}</td><td class="n">${nf2.format(i.unit_price)}</td><td class="n">${nf2.format(i.total)}</td></tr>`).join('');
+  const rows = x.items.map((i, k) => `<tr><td>${k + 1}</td><td><b>${esc(i.product)}</b><div class="muted">${esc(PB.summary(i))}</div></td>
+    <td class="n">${qn(i.qty)} ${esc(i.unit || '')}</td><td class="n">${nf2.format(i.unit_price)}</td><td class="n">${nf2.format(i.total)}</td></tr>`
+    + (i.alts || []).map(a => `<tr class="q-alt"><td></td><td class="muted">↳ Option: ${qn(a.qty)} ${esc(i.unit || '')}</td><td class="n">${qn(a.qty)} ${esc(i.unit || '')}</td><td class="n">${nf2.format(a.unit_price)}</td><td class="n">${nf2.format(a.total ?? a.qty * a.unit_price)}</td></tr>`).join('')).join('');
+  const hasAlt = x.items.some(i => (i.alts || []).length);
   return `<div class="doc" style="position:relative">${qStatus(x) === 'Rejected' ? '<div class="watermark">REJECTED</div>' : ''}
     ${companyHeader(`<div style="text-align:right"><div class="doc-title">QUOTATION</div><div style="font-size:20px;font-weight:800;margin-top:8px">${esc(x.quote_no)}${x.revision ? ` <span class="muted" style="font-size:12px">rev ${x.revision}</span>` : ''}</div></div>`)}
     <div class="meta"><div><b>Date:</b> ${fdate(x.date)}</div><div><b>Valid until:</b> ${fdate(x.valid_until)}</div>
@@ -994,7 +1014,7 @@ function quoteDoc(x) {
       <div style="grid-column:1/-1"><b>Address:</b> ${esc(x.address || '')}</div>${x.subject ? `<div style="grid-column:1/-1"><b>Subject:</b> ${esc(x.subject)}</div>` : ''}</div>
     <table><thead><tr><th>SL</th><th>Product / specification</th><th class="n">Quantity</th><th class="n">Unit price</th><th class="n">Amount</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="row" style="align-items:flex-start;margin-top:10px">
-      <div style="flex:1;font-size:12px"><div><b>In word:</b> ${inWords(x.total)}</div>${x.notes ? `<div class="mt"><b>Notes:</b> ${esc(x.notes)}</div>` : ''}${x.terms ? `<div class="mt"><b>Terms:</b> ${esc(x.terms)}</div>` : ''}</div>
+      <div style="flex:1;font-size:12px">${hasAlt ? '<div class="mb"><i>↳ Option rows are prices for other quantities — the total is for the first quantity of each product.</i></div>' : ''}<div><b>In word:</b> ${inWords(x.total)}</div>${x.notes ? `<div class="mt"><b>Notes:</b> ${esc(x.notes)}</div>` : ''}${x.terms ? `<div class="mt"><b>Terms:</b> ${esc(x.terms)}</div>` : ''}</div>
       <div class="sum">${+x.discount ? `<div><span>Subtotal</span><span>${nf2.format(x.subtotal)}</span></div><div><span>Discount</span><span>− ${nf2.format(x.discount)}</span></div>` : ''}<div class="k"><span>TOTAL</span><span>${nf2.format(x.total)}</span></div></div></div>
     <div class="sign"><div>Customer's acceptance</div><div>Authorized signature &amp; seal<br><span class="muted">${esc(x.officer_name || x.created_by_name || '')}</span></div></div></div>`;
 }
@@ -1006,10 +1026,12 @@ App.pages['press-quotes'] = {
     if (a) return this.detail(v, +a);
     const f = this.f = this.f || { from: addDays(App.today, -90), to: App.today, status: '' };
     const rows = await GET('/api/press/quotes', f);
-    v.innerHTML = `<div class="head"><div class="row" id="qst">${['', 'Draft', 'Sent', 'Accepted', 'Rejected', 'Converted', 'Expired'].map(s => `<button class="btn sm ${f.status === s ? '' : 'ghost'}" data-s="${s}">${s || 'All'}</button>`).join('')}</div>
-        <div class="row"><input type="date" class="inp" id="qf" value="${f.from}"><input type="date" class="inp" id="qt" value="${f.to}"><button class="btn sm ghost" id="qgo">Show</button>${can('press.orders') ? `<button class="btn" id="qnew">${ICON.plus} New quotation</button>` : ''}</div></div>
+    v.innerHTML = `<div class="head"><div class="row seg" id="qst" style="background:none;border:0;padding:0">${['', 'Draft', 'Sent', 'Accepted', 'Rejected', 'Converted', 'Expired'].map(s => `<button class="btn sm ${f.status === s ? '' : 'ghost'}" data-s="${s}">${s || 'All'}</button>`).join('')}</div>
+        <div class="row" style="flex-wrap:wrap"><input type="date" class="inp" id="qf" value="${f.from}"><input type="date" class="inp" id="qt" value="${f.to}"><button class="btn sm ghost" id="qgo">Show</button>${can('press.orders') ? `<button class="btn" id="qnew">${ICON.plus} New quotation</button>` : ''}</div></div>
       ${helpTip('quotes', '<b>কোটেশন = দামের প্রস্তাব।</b> স্টক বা হিসাবে কিছু বদলায় না। কাস্টমার রাজি হলে কোটেশন খুলে <b>Convert to order</b> চাপুন — সব পণ্য ও দাম নিয়ে অর্ডার তৈরি হবে।')}
-      <div class="panel" id="ql"></div>`;
+      <div class="panel"><div id="ql" class="dt-desk"></div><div class="mcards" id="qcards">${rows.map(r => `<div class="mcard" data-qid="${r.id}"><div class="r1"><b>${esc(r.quote_no)}</b><span class="tag ${QSTAT[qStatus(r)]}">${qStatus(r)}</span></div>
+        <div class="r2"><b>${esc(r.customer)}</b>${r.subject ? ' · ' + esc(r.subject) : ''}</div><div class="r3"><span class="sub">${fdate(r.date)} · valid ${fdate(r.valid_until)}</span><b>${tk(r.total)}</b></div></div>`).join('') || '<div class="empty">No quotations in this period</div>'}</div></div>`;
+    $('#qcards', v).onclick = e => { const c = e.target.closest('[data-qid]'); if (c) App.go('press-quotes/' + c.dataset.qid); };
     dataTable($('#ql', v), rows, [
       { k: 'date', label: 'Date', f: r => fdate(r.date) }, { k: 'quote_no', label: 'Quotation', f: r => `<b>${esc(r.quote_no)}</b>` },
       { k: 'customer', label: 'Customer', f: r => `${esc(r.customer)}<div class="sub">${esc(r.subject || '')}</div>` },
@@ -1023,43 +1045,39 @@ App.pages['press-quotes'] = {
   },
   async form(v, id) {
     const [ps, x] = await Promise.all([pressSet(true), id ? GET('/api/press/quotes/' + id) : null]);
-    let cust = x ? { id: x.customer_id, name: x.customer } : null;
-    const items = x ? x.items.map(i => ({ ...i })) : [{ product: '', template: defaultTpl(ps), qty: '', unit: 'pcs', unit_price: '', est_cost: {} }];
+    const pre = !x && this.prefill; this.prefill = null;   // "Copy as new quotation"
+    let cust = x ? { id: x.customer_id, name: x.customer } : pre?.customer || null;
+    const items = x ? x.items.map(i => ({ ...i })) : pre?.items || [];
     v.innerHTML = `<div class="head"><button class="btn ghost" onclick="history.back()">← Back</button><div class="sub">${x ? 'Editing ' + esc(x.quote_no) : 'New price offer for a customer'}</div></div>
-      ${x ? '' : helpTip('quote-form', '<b>কোটেশন:</b> কাস্টমারকে দামের প্রস্তাব। কাস্টমার রাজি হলে কোটেশন খুলে <b>Convert to order</b> চাপলেই অর্ডার তৈরি হবে — আবার কিছু লিখতে হবে না।')}
-      <div class="panel"><div id="qh"><div class="form f4"><div class="field span2">Customer <span class="req">*</span><div id="qcp"></div></div>${field('Date', dateInput('date', x?.date))}${field('Valid until', `<input type="date" name="valid_until" value="${x?.valid_until || addDays(App.today, +(ps.quote_valid_days || 15))}">`)}
-        ${field('Subject', `<input name="subject" value="${esc(x?.subject || '')}" placeholder="e.g. Annual diary 2027 printing">`, 'span2')}${field('Discount (৳)', `<input type="number" min="0" step="any" name="discount" value="${x ? +x.discount : 0}">`)}<div></div>
-        </div><details class="fold" ${x?.notes ? 'open' : ''}><summary>Notes & terms (printed on the quotation) — optional</summary><div class="form f4 mt">${field('Notes', `<textarea name="notes" rows="2">${esc(x?.notes || '')}</textarea>`, 'span2')}${field('Terms', `<textarea name="terms" rows="2">${esc(x ? x.terms || '' : ps.quote_terms || '')}</textarea>`, 'span2')}</div></details></div>
-      <div class="panel"><div class="head"><h2>Products</h2><button class="btn sm ghost" id="qadd">${ICON.plus} Add product</button></div><div id="qitems"></div>
-        <div class="row mt" style="justify-content:flex-end"><div style="min-width:260px;border:1px solid var(--line);border-radius:12px;padding:10px 14px" id="qsum"></div></div>
-        <div class="actions"><button class="btn" id="qsave">${ICON.check} ${x ? 'Save changes' : 'Save quotation'}</button></div></div>`;
-    custPicker($('#qcp', v), { value: cust, onPick: c => (cust = c) });
-    const sum = () => { const s = items.reduce((a, i) => a + (+i.qty || 0) * (+i.unit_price || 0), 0), d = +$('[name=discount]', v).value || 0; $('#qsum', v).innerHTML = `<div class="row" style="justify-content:space-between"><span>Subtotal</span><b>${tk(s)}</b></div>${d ? `<div class="row" style="justify-content:space-between"><span>Discount</span><span>− ${tk(d)}</span></div>` : ''}<div class="row" style="justify-content:space-between;font-size:20px;font-weight:800"><span>Total</span><span>${tk(s - d)}</span></div>`; };
+      ${x ? '' : helpTip('quote-form', '<b>কোটেশন — ৩ ধাপ:</b> ১) কাস্টমার ২) প্রোডাক্টের টাইলে চাপুন, পছন্দ ও পরিমাণ বেছে নিন ৩) <b>Save</b>। কাস্টমার রাজি হলে <b>Convert to order</b> চাপলেই অর্ডার — আবার কিছু লিখতে হবে না।')}
+      <div class="panel"><div id="qh"><div class="form f4"><div class="field span4">Customer <span class="req">*</span><div id="qcp"></div></div>
+        </div><details class="fold" ${x?.notes || x?.subject || +x?.discount ? 'open' : ''}><summary>Date, validity, subject, discount, notes & terms — optional</summary><div class="form f4 mt">
+        ${field('Date', dateInput('date', x?.date))}${field('Valid until', `<input type="date" name="valid_until" value="${x?.valid_until || addDays(App.today, +(ps.quote_valid_days || 15))}">`)}<div></div><div></div>
+        ${field('Subject', `<input name="subject" value="${esc(x?.subject || '')}" placeholder="e.g. Annual diary 2027 printing">`, 'span2')}${field('Discount (৳)', `<input type="number" min="0" step="any" name="discount" value="${x ? +x.discount : 0}">`)}<div></div>${field('Notes', `<textarea name="notes" rows="2">${esc(x?.notes || '')}</textarea>`, 'span2')}${field('Terms', `<textarea name="terms" rows="2">${esc(x ? x.terms || '' : ps.quote_terms || '')}</textarea>`, 'span2')}</div></details></div>
+      <div class="panel"><div class="head"><div><h2>Products</h2><div class="sub">প্রোডাক্ট — টাইলে চাপুন</div></div></div><div id="qitems"></div><div id="qpick"></div></div>
+      <div class="stickybar"><div id="qsum"></div><button class="btn big" id="qsave">${ICON.check} ${x ? 'Save changes' : 'Save quotation'}</button></div>`;
+    custPicker($('#qcp', v), { value: cust, onPick: c => { cust = c; if (!items.length) draw(); } });
+    const sum = () => { const s = items.reduce((a, i) => a + (+i.qty || 0) * (+i.unit_price || 0), 0), d = +$('[name=discount]', v).value || 0; $('#qsum', v).innerHTML = `<small>${d ? `Subtotal ${tk(s)} − discount ${tk(d)}` : 'Quotation total'}</small><b>${tk(s - d)}</b>`; };
     const draw = () => {
-      $('#qitems', v).innerHTML = items.map((it, i) => `<div class="kpi" style="margin-bottom:10px" data-i="${i}"><div class="row" style="justify-content:space-between"><b>${i + 1}. ${esc(it.product || 'New product')}</b><span class="row" style="gap:8px"><b data-lt>${tk((+it.qty || 0) * (+it.unit_price || 0))}</b>${items.length > 1 ? `<button type="button" class="btn xs ghost" data-rm="${i}" style="color:var(--danger)">✕</button>` : ''}</span></div>
-        <div class="form f4 mt">${field('Product <span class="req">*</span>', `<input data-k="product" value="${esc(it.product || '')}" placeholder="Leaflet, Diary, Box…">`)}${field('Product type', `<select data-k="template">${ps.templates.map(t => opt(t.name, t.name, it.template)).join('')}</select>`)}
-          ${field('Quantity <span class="req">*</span>', `<input type="number" min="0" step="any" data-k="qty" value="${esc(it.qty ?? '')}">`)}${field('Unit price (৳)', `<input type="number" min="0" step="any" data-k="unit_price" value="${esc(it.unit_price ?? '')}">`)}
-          ${field('Size', `<input data-k="size" value="${esc(it.size || '')}">`)}${field('Paper / board', `<input data-k="paper" value="${esc(it.paper || '')}">`)}${field('GSM', `<input data-k="gsm" value="${esc(it.gsm || '')}">`)}${field('Colour', `<input data-k="colour" value="${esc(it.colour || '')}" placeholder="4 colour">`)}
-          </div><details class="fold"><summary>More details (side, unit, finishing, description) — optional</summary><div class="form f4 mt">
-          ${field('Side', `<select data-k="sides">${['', 'One side', 'Two side'].map(s => opt(s, s || '—', it.sides)).join('')}</select>`)}${field('Unit', `<input data-k="unit" value="${esc(it.unit || 'pcs')}">`)}${field('Finishing', `<input data-k="finishing" value="${esc(it.finishing || '')}">`, 'span2')}
-          ${field('Description', `<input data-k="description" value="${esc(it.description || '')}">`, 'span4')}</div></details>
-        ${can('press.costing') ? `<details class="fold"><summary>Estimated cost (internal — not printed) — optional</summary><div class="form f4 mt">${Object.entries(ps.cost_cats).map(([k, l]) => field(l, `<input type="number" min="0" step="any" data-c="${k}" value="${(it.est_cost || {})[k] || ''}">`)).join('')}</div></details>` : ''}</div>`).join('');
+      $('#qitems', v).innerHTML = items.map((it, i) => PB.card(it, i, { ps, extra: can('press.costing') ? `<details class="fold"><summary>Estimated cost (internal — not printed) — optional</summary><div class="form f4 mt">${Object.entries(ps.cost_cats).map(([k, l]) => field(l, `<input type="number" min="0" step="any" data-c="${k}" value="${(it.est_cost || {})[k] || ''}">`)).join('')}</div></details>` : '' })).join('');
+      const pk = $('#qpick', v);
+      if (!items.length) { pk.innerHTML = '<div class="pb-ask">What should we quote? <small>কীসের দাম দেবেন?</small></div><div id="qgrid"></div>'; const g = () => PB.grid($('#qgrid', pk), ps, p => add(p), { hints: h, customer: cust, onRepeat: j => add(null, j) }); let h = null; g(); PB.hints(cust).then(x2 => { h = x2; if (!items.length && $('#qgrid', v)) g(); }); }
+      else pk.innerHTML = `<button type="button" class="pb-addmore" id="qadd">${ICON.plus} Add another product <small>আরেকটা প্রোডাক্ট</small></button>`;
+      if ($('#qadd', v)) $('#qadd', v).onclick = () => add();
       sum();
     };
-    $('#qitems', v).addEventListener('input', e => {
-      const box = e.target.closest('[data-i]'); if (!box) return; const it = items[+box.dataset.i];
-      if (e.target.dataset.k) { it[e.target.dataset.k] = e.target.value; if (/qty|unit_price/.test(e.target.dataset.k)) { $('[data-lt]', box).textContent = tk((+it.qty || 0) * (+it.unit_price || 0)); sum(); } }
-      if (e.target.dataset.k === 'template') it._tplPicked = true;
-      if (e.target.dataset.k === 'product' && !it._tplPicked) { const g = guessTemplate(it.product, ps.templates); if (g) { it.template = g; const sel = $('[data-k=template]', box); if (sel) sel.value = g; } }
-      if (e.target.dataset.c) it.est_cost = { ...(it.est_cost || {}), [e.target.dataset.c]: e.target.value };
-    });
+    const add = async (p, job) => { const it = await PB.open({ ps, product: p, item: job || null, asNew: !!job, customer: cust, quote: true, addLabel: 'Add to quotation' }); if (it) { items.push(it); draw(); } };
+    $('#qitems', v).addEventListener('input', e => { const box = e.target.closest('[data-i]'); if (box && e.target.dataset.c) { const it = items[+box.dataset.i]; it.est_cost = { ...(it.est_cost || {}), [e.target.dataset.c]: e.target.value }; } });
     $('[name=discount]', v).oninput = sum;
-    $('#qitems', v).addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { items.splice(+b.dataset.rm, 1); draw(); } });
-    $('#qadd', v).onclick = () => { items.push({ product: '', template: defaultTpl(ps), qty: '', unit: 'pcs', unit_price: '', est_cost: {} }); draw(); };
+    $('#qitems', v).addEventListener('click', async e => {
+      const b = e.target.closest('[data-rm]'), ed = e.target.closest('[data-ed]');
+      if (b) { items.splice(+b.dataset.rm, 1); draw(); }
+      if (ed) { const i = +ed.dataset.ed, it = await PB.open({ ps, item: items[i], customer: cust }); if (it) { items[i] = it; draw(); } }
+    });
     const key = uid();
     $('#qsave', v).onclick = () => busy($('#qsave', v), async () => {
       if (!cust) { toast('Select a customer', '', 'warn'); return; }
-      if (items.some(i => !String(i.product || '').trim() || !(+i.qty > 0))) { toast('Every product needs a name and quantity', '', 'warn'); return; }
+      if (!items.length) { toast('Add at least one product', 'Tap a product tile', 'warn'); return; }
       const body = { ...formData($('#qh', v)), customer_id: cust.id, items };
       const r = x ? await PUT('/api/press/quotes/' + x.id, body) : await POST('/api/press/quotes', body, { idemKey: key });
       toast('Quotation saved', r.quote_no); App.go('press-quotes/' + r.id);
@@ -1078,10 +1096,13 @@ App.pages['press-quotes'] = {
         ${can('press.orders') && !['Converted', 'Rejected'].includes(x.status) ? `<button class="btn green" id="qconv">${ICON.check} Convert to order</button>` : ''}
         ${x.order_id ? `<a class="btn ghost" href="#/press-orders/${x.order_id}">Open order ${esc(x.order_no)}</a>` : ''}
         ${x.status === 'Draft' && can('press.orders') ? `<button class="btn ghost" id="qdel" style="color:var(--danger)">${ICON.trash}</button>` : ''}
+        ${can('press.orders') ? `<button class="btn ghost" id="qcopy" title="Make a new quotation from this one">Copy</button>` : ''}
+        ${x.phone ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(waNo(x.phone))}?text=${encodeURIComponent(quoteText(x))}">WhatsApp</a>` : ''}
         <button class="btn" id="qpr">${ICON.print} Print / PDF</button></div></div>
       ${x.expired ? `<div class="note">This quotation is past its validity date. You can still edit the date or convert it if the customer agrees.</div>` : ''}${x.status_note ? `<div class="note"><b>${esc(x.status)}:</b> ${esc(x.status_note)}</div>` : ''}
       <div style="overflow:auto;padding:4px;max-width:900px">${quoteDoc(x)}</div>`;
     $('#qpr', v).onclick = () => printHTML(quoteDoc(x), { size: 'A4' });
+    if ($('#qcopy', v)) $('#qcopy', v).onclick = () => { this.prefill = { customer: { id: x.customer_id, name: x.customer, phone: x.phone }, items: x.items.map(({ id, ...i }) => ({ ...i, est_cost: i.est_cost || {} })) }; App.go('press-quotes/new'); };
     if ($('#qed', v)) $('#qed', v).onclick = () => App.go(`press-quotes/${id}/edit`);
     if ($('#qdel', v)) $('#qdel', v).onclick = async () => { if (await confirmBox('Delete draft ' + x.quote_no + '?', '', { ok: 'Delete', danger: true })) { try { await api('DELETE', '/api/press/quotes/' + id, null, { idem: false }); toast('Deleted'); App.go('press-quotes'); } catch (e) { fail(e); } } };
     $$('[data-st]', v).forEach(b => b.onclick = async () => {
@@ -1091,15 +1112,20 @@ App.pages['press-quotes'] = {
     });
     if ($('#qconv', v)) $('#qconv', v).onclick = async () => {
       const ps = await pressSet();
-      const m = modal({ title: 'Convert ' + x.quote_no + ' to an order', body: `<div class="form f2" id="cvf">${field('Order date', dateInput())}${field('Delivery deadline', `<input type="date" name="deadline">`)}
+      const alt = x.items.map((i, k) => ((i.alts || []).length ? `<div class="kpi" style="margin-bottom:8px"><b>${esc(i.product)}</b> — which quantity did the customer choose?<div class="pb-chips mt">
+          <label class="chip on"><input type="radio" name="ch${k}" value="" checked hidden>${qn(i.qty)} × ${tk(i.unit_price)} = ${tk(i.total)}</label>
+          ${i.alts.map((a, j) => `<label class="chip"><input type="radio" name="ch${k}" value="${j}" hidden>${qn(a.qty)} × ${tk(a.unit_price)} = ${tk(a.qty * a.unit_price)}</label>`).join('')}</div></div>` : '')).join('');
+      const m = modal({ title: 'Convert ' + x.quote_no + ' to an order', body: `${alt}<div class="form f2" id="cvf">${field('Order date', dateInput())}${field('Delivery deadline', `<input type="date" name="deadline">`)}
           ${field('Order type', `<select name="order_type">${ps.order_types.map(t => opt(t, t)).join('')}</select>`)}${field('Special instructions', `<input name="instructions" value="${esc(x.subject || '')}">`)}
           ${field('Advance received (৳)', `<input type="number" min="0" step="any" name="adv" value="0">`)}${field('Advance method', `<select name="adv_method">${App.meta.payment_methods.map(p => opt(p, p)).join('')}</select>`)}</div>
         ${+x.discount ? `<div class="note">Quotation discount ${tk(x.discount)} is noted on the order — give it on the final invoice.</div>` : ''}
         <div class="note">Stock does not change. After converting, open the order to add machine, plate and finishing instructions for the Order Sheet.</div>
         <div class="actions"><button class="btn ghost" data-x>Cancel</button><button class="btn green" id="cvgo">Create order</button></div>` });
       $('[data-x]', m.el).onclick = m.close; const key = uid();
+      $$('.pb-chips', m.el).forEach(g => g.onchange = e => $$('label', g).forEach(l => l.classList.toggle('on', l.contains(e.target))));
       $('#cvgo', m.el).onclick = () => busy($('#cvgo', m.el), async () => {
-        const f = formData($('#cvf', m.el)), body = { ...f };
+        const f = formData($('#cvf', m.el)), body = { ...f, choose: {} };
+        x.items.forEach((i, k) => { const r = $(`[name=ch${k}]:checked`, m.el); if (r && r.value !== '') body.choose[k] = +r.value; });
         if (+f.adv > 0) body.advance = { amount: f.adv, method: f.adv_method };
         const r = await POST(`/api/press/quotes/${id}/convert`, body, { idemKey: key });
         m.close(); toast('Order created', r.order_no); App.go('press-orders/' + r.order_id);

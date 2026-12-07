@@ -88,7 +88,7 @@
   const cache = {};
   const formula = src => (cache[src] = cache[src] || compile(src));
   function roundBy(n, mode) {
-    if (mode === 'taka') return Math.round(n);
+    if (mode === 'taka') return Math.round(r2(n));   // under 50 paisa → down, 50 paisa or more → up (13.04, 13.20 → 13 · 13.50 → 14)
     if (mode === 'up') return Math.ceil(r2(n));
     if (mode === 'down') return Math.floor(r2(n));
     return r2(n);

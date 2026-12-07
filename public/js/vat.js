@@ -102,7 +102,7 @@ App.pages.admin.vat = async function (el) {
           ${m === 'per_unit' ? field('VAT taka per unit', `<input type="number" step="any" min="0" name="unit_amount" value="${v.unit_amount}">`) : ''}
           ${['inclusive', 'exclusive'].includes(m) ? field('Supplementary duty (SD) %', `<input type="number" step="any" min="0" name="sd_rate" value="${v.sd_rate}">`, '', 'VAT is charged on price + SD') : ''}
           ${m !== 'turnover' ? field('Work out VAT on', `<select name="basis">${opt('line', 'Each product separately (product-wise)', v.basis)}${opt('total', 'The invoice total (one rate)', v.basis)}</select>`) : ''}
-          ${m !== 'turnover' ? field('Rounding', `<select name="rounding">${opt('paisa', '2 decimals (paisa)', v.rounding)}${opt('taka', 'Nearest taka', v.rounding)}${opt('up', 'Always up (taka)', v.rounding)}${opt('down', 'Always down (taka)', v.rounding)}</select>`) : ''}
+          ${m !== 'turnover' ? field('Rounding', `<select name="rounding">${opt('paisa', '2 decimals (paisa)', v.rounding)}${opt('taka', 'Whole taka: below 50 paisa down, 50+ up (13.20→13, 13.50→14)', v.rounding)}${opt('up', 'Always up (taka)', v.rounding)}${opt('down', 'Always down (taka)', v.rounding)}</select>`) : ''}
           ${m !== 'turnover' && v.basis === 'line' ? field('Round', `<select name="round_at">${opt('line', 'each product', v.round_at)}${opt('total', 'the total only', v.round_at)}</select>`) : ''}
         </div>
         ${m === 'custom' ? `<div class="form f4">${field('Formula <span class="hint">words: price · rate · qty · sd — signs + − × ÷ ( ) min() max() round()</span>', `<input name="formula" value="${esc(v.formula)}" style="font-family:monospace">`, 'span3')}

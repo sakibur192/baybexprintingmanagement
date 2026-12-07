@@ -18,7 +18,7 @@ const PRESS = require('./press');
 /* ============================== CONFIG ============================== */
 const CONFIG = {
   port: 3000,
-    db: { host: '201.18.212.48', port: 5446, user: 'postgres', password: 'nH19h4MZBaicpbRDQ2vYt5LfMDNQHcfHpsEI9VMmli6Y5bZtYJSvx35mPASU6NuG', database: 'postgres', max: 20 },
+ db: { host: '201.18.212.48', port: 5446, user: 'postgres', password: 'nH19h4MZBaicpbRDQ2vYt5LfMDNQHcfHpsEI9VMmli6Y5bZtYJSvx35mPASU6NuG', database: 'postgres', max: 20 },
   sessionDays: 7,
   timezone: 'Asia/Dhaka',
   superAdmin: { username: 'superadmin', password: 'baybex@123', full_name: 'Baybex Super Admin' },   // created on first start only
@@ -270,10 +270,12 @@ const DEFAULT_GENERAL = {
 const FULL_SCHEMA = () => SCHEMA + PRESS.SCHEMA;
 const SEED_PRODUCTS = [
   ['Mini Plate', 'Mini', '400 x 510 mm', '14.75" x 20.07"', 260, 1],
-  ['Short Demy Plate', 'Short Kord', '508 x 570 mm', '20.00" x 22.44"', 0, 2],
-  ['Demy Plate', 'Full Kord', '550 x 650 mm', '21.65" x 25.59"', 0, 3],
-  ['Double Demy Plate', 'Double Demy', '740 x 925 mm', '29.13" x 36.41"', 0, 4],
+  ['Short Demy Plate', 'Short Kord', '508 x 570 mm', '20.00" x 22.44"', 380, 2],
+  ['Demy Plate', 'Full Kord', '550 x 650 mm', '21.65" x 25.59"', 450, 3],
+  ['Double Demy Plate', 'Double Demy', '740 x 925 mm', '29.13" x 36.41"', 850, 4],
 ];
+/* starting PVC / media rates per sq ft (rough Bangladesh market, 2026) — every business changes them to its own */
+const SEED_MEDIA_RATE = { 'PVC Banner': 14, 'Black Back Banner': 20, Pana: 18, 'Inkjet Sticker': 35, 'Vinyl Sticker': 40, 'Reflective Sticker': 60, 'Cloth Media': 25 };
 const SEED_MEDIA = [
   ['PVC Banner', [3, 4, 5, 6, 8, 10]], ['Black Back Banner', [6]], ['Pana', [3, 4]], ['Inkjet Sticker', [3, 4]],
   ['Vinyl Sticker', [3, 4, 5]], ['Reflective Sticker', [3, 4]], ['Cloth Media', [3, 4, 5]],
@@ -480,10 +482,18 @@ async function migrateTenant(t, seed) {
     }
     if (seed) {
       for (const p of SEED_PRODUCTS)
-        await c.query(`INSERT INTO ctp_products(name, alias, size_mm, size_in, current_rate, sort) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(name) DO NOTHING`, [...p.slice(0, 4), 0, p[5]]);
+        await c.query(`INSERT INTO ctp_products(name, alias, size_mm, size_in, current_rate, sort) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(name) DO NOTHING`, [...p.slice(0, 4), p[4], p[5]]);
       let s = 0;
       for (const [cat, widths] of SEED_MEDIA) for (const w of widths)
-        await c.query(`INSERT INTO pvc_media(category, width_ft, sort) VALUES($1,$2,$3) ON CONFLICT(category, width_ft) DO NOTHING`, [cat, w, ++s]);
+        await c.query(`INSERT INTO pvc_media(category, width_ft, sort, default_rate) VALUES($1,$2,$3,$4) ON CONFLICT(category, width_ft) DO NOTHING`, [cat, w, ++s, SEED_MEDIA_RATE[cat] || 0]);
+    }
+    if (!(await c.query(`SELECT 1 FROM settings WHERE key='migr_start_prices_v1'`)).rowCount) {   // plates / media that never got a price get a starting one (prices already set are never touched)
+      for (const p of SEED_PRODUCTS) {
+        const r = (await c.query(`UPDATE ctp_products SET current_rate=$1 WHERE name=$2 AND COALESCE(current_rate,0)=0 RETURNING id`, [p[4], p[0]])).rows[0];
+        if (r) await c.query(`INSERT INTO ctp_prices(product_id,rate,old_rate,effective_from,created_by_name) VALUES($1,$2,0,CURRENT_DATE,'Starting price')`, [r.id, p[4]]);
+      }
+      for (const [cat, rate] of Object.entries(SEED_MEDIA_RATE)) await c.query(`UPDATE pvc_media SET default_rate=$1 WHERE category=$2 AND COALESCE(default_rate,0)=0`, [rate, cat]);
+      await c.query(`INSERT INTO settings(key,value) VALUES('migr_start_prices_v1','true')`);
     }
     if (!(await c.query(`SELECT 1 FROM gen_items WHERE kind='internal' LIMIT 1`)).rowCount)
       for (const [i, [name, unit, low]] of [['PVC Solvent', 'Ltr', 5], ['CTP Wash', 'Ltr', 5], ['CTP Developer', 'Ltr', 5], ['Filter Paper', 'Pcs', 10]].entries())
