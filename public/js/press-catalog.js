@@ -167,7 +167,7 @@
       F('size', 'Size', 'সাইজ', ['10 × 12 in', '12 × 16 in', '14 × 18 in', '16 × 20 in'], 'size'), F('paper', 'Fabric', 'কাপড়', ['Non-woven 70 GSM', 'Non-woven 80 GSM', 'Non-woven 100 GSM', 'Jute', 'Canvas / cotton'], 'paper'),
       F('handle', 'Handle', 'হাতল', ['D-cut handle', 'Loop handle', 'W-cut (vest)', 'Rope / drawstring'], 'finishing'), F('colour', 'Print', 'প্রিন্ট', ['1 colour', '2 colour', 'Full colour (laminated)'], 'colour'), F('sides', 'Print side', 'প্রিন্ট সাইড', SIDES, 'sides')]),
     P('tissue-box', 'Tissue Box', 'টিস্যু বক্স', '🧻', 'Packaging', 'Box / Packaging / Carton', 'pcs', [500, 1000, 2000], [
-      F('size', 'Size', 'সাইজ', ['Standard (9 × 4.5 × 3.5 in)', 'Cube (4.5 in)', 'Car tissue (small)'], 'size'), F('paper', 'Board', 'বোর্ড', ['Duplex board 300 GSM', 'Art card 300 GSM'], 'paper'),
+      F('size', 'Size', 'সাইজ', ['Standard (9 × 4.5 × 3.5 in)', 'Cube (4.5 × 4.5 × 5 in)', 'Car tissue (6 × 3 × 2.5 in)'], 'size'), F('paper', 'Board', 'বোর্ড', ['Duplex board 300 GSM', 'Art card 300 GSM'], 'paper'),
       F('colour', 'Colour', 'কালার', COLOUR, 'colour'), F('lamination', 'Finish', 'ফিনিশ', LAM, 'finishing')]),
 
     /* ---------- school, office & medical ---------- */
@@ -299,7 +299,7 @@
       a: { 'form=Die-cut pieces': 0.1, 'numbering=Serial / barcode numbering': 0.1 } },
     'nonwoven-bag': { t: [[200, 28], [500, 22], [1000, 18], [2000, 15]], pct: { 'size=10 × 12 in': -20, 'size=14 × 18 in': 25, 'size=16 × 20 in': 45, 'paper=Non-woven 80 GSM': 8, 'paper=Non-woven 100 GSM': 20, 'paper=Jute': 120, 'paper=Canvas / cotton': 150, 'sides=Two side': 20 },
       a: { 'handle=Loop handle': 4, 'handle=W-cut (vest)': -3, 'handle=Rope / drawstring': 6, 'colour=2 colour': 3, 'colour=Full colour (laminated)': 18 } },
-    'tissue-box': { t: [[500, 9], [1000, 6.5], [2000, 5]], pct: { 'size=Cube (4.5 in)': -15, 'size=Car tissue (small)': -35, 'paper=Art card 300 GSM': 10, 'colour=1 colour': -25, 'colour=2 colour': -15 },
+    'tissue-box': { t: [[500, 9], [1000, 6.5], [2000, 5]], pct: { 'size=Cube (4.5 × 4.5 × 5 in)': -15, 'size=Car tissue (6 × 3 × 2.5 in)': -35, 'paper=Art card 300 GSM': 10, 'colour=1 colour': -25, 'colour=2 colour': -15 },
       a: { 'lamination=Matt lamination': 1, 'lamination=Glossy lamination': 1, 'lamination=Spot UV': 1, 'lamination=UV coating': 0.5 } },
     'school-forms': { t: [[100, 1.5], [500, 0.8], [1000, 0.6], [5000, 0.45]], pg: 0.35, pct: { 'size=A5 (5.83 × 8.27 in)': -45, 'size=Legal (8.5 × 14 in)': 20, 'size=FS / Foolscap (8.5 × 13.5 in)': 20, 'size=1/8 Demy (5.5 × 8.75 in)': -50, 'size=1/4 Demy (8.75 × 11.25 in)': -5, 'size=A3 (11.69 × 16.54 in)': 90,
       'paper=Offset 70 GSM': 8, 'paper=Offset 80 GSM': 15, 'paper=Art card 250 GSM': 150, 'paper=Newsprint': -25, 'colour=2 colour': 20, 'colour=4 colour (multicolour)': 60 },

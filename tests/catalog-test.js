@@ -86,6 +86,17 @@ let pass=0,fail=0; const ok=(n,x,info='')=>{x?pass++:fail++;console.log((x?'✓ 
  ok('Every product in the catalog now gives a cost (carton, bags, gift box, mug, ID, stamp, services too)', !allOk.length, allOk.join());
  const ct=PCAT.CATALOG.find(p=>p.key==='carton'), crt=K.calc(K.fromProduct(ct,PCAT.defaults(ct),500));
  ok('Carton: board area × rate per m², flexo block once', crt.lines.some(l=>/m²/.test(l.label)) && crt.lines.some(l=>/Flexo block/.test(l.label)&&l.once));
+ // v5: the rates a job uses can be shown and changed; every size of every product gives a cost
+ const ur=K.usedRates(vcq,K.RATES), paths=ur.map(u=>u.path.join('/'));
+ ok('Rates used by a visiting card: its paper sheet price, its plate, printing per 1,000, minimum run, round figure', paths.some(p=>/^paper_sheets\/\d+\/price$/.test(p)) && paths.includes('plate/Double Demy Plate') && paths.includes('print_per_1000') && paths.includes('print_min') && paths.includes('print_round') && !paths.includes('plate/Mini Plate'), paths.join());
+ const R2=JSON.parse(JSON.stringify(K.RATES)); K.setRate(R2,['plate','Double Demy Plate'],1700);
+ const solo2=x=>K.calc({...vcq,qty:1000,parts:[{...vcq.parts[0],gang:false,sheet:'Double demy'}]},x);
+ ok('Changing a rate for one job changes that job only (plate ৳850 → ৳1,700 doubles the plate line)', solo2(R2).lines.find(l=>l.g==='Plates').v===2*solo2(K.RATES).lines.find(l=>l.g==='Plates').v && K.RATES.plate['Double Demy Plate']===850);
+ const cartonUsed=K.usedRates(K.fromProduct(ct,PCAT.defaults(ct),500),K.RATES).map(u=>u.path.join('/'));
+ ok('Rates used by a carton: board ৳/m², flexo block, making', cartonUsed.includes('board_sqm/3 ply') && cartonUsed.some(p=>/Flexo block/.test(p)) && cartonUsed.some(p=>/Carton making/.test(p)), cartonUsed.join());
+ const missing=[];for(const p of PCAT.CATALOG){const sz=p.fields.find(f=>f.k==='size');for(const o of (sz?sz.opts:[null])){const s2={...PCAT.defaults(p)};if(o)s2.size=o;for(const q of p.qtys){const r=K.calc(K.fromProduct(p,s2,q,PCAT.toItem(p,s2)));if(!r.ok||!(r.cost_unit>0))missing.push(p.key+':'+o+':'+q)}}}
+ ok('Every size option of every product, at every listed quantity, gives a cost', !missing.length, missing.slice(0,5).join());
+ ok('Pizza box uses a lid + tray die that fits the sheet', K.dieSize(12,12,1.75,'Pizza box (lid + tray)').w===17.5);
  await c('POST','/api/login',{business:BIZ,username:'admin',password:'admin123'});
  let ps=(await c('GET','/api/press/settings')).d;
  ok('Settings send the catalog + Calendar steps', ps.catalog.length===PCAT.CATALOG.length && ps.templates.some(t=>t.name==='Calendar'));

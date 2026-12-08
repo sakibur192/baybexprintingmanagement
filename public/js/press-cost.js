@@ -75,13 +75,14 @@
     for (const gsm of gsms) RATES.paper_sheets.push({ paper, gsm, w: sh.w, h: sh.h, price: Math.round((sh.w * 0.0254) * (sh.h * 0.0254) * gsm / 1000 * RATES.paper_kg[paper] * 2) / 2 });
   }
   /** flat (opened) die size of a box / bag from L × W × H and the style */
-  const BOX_STYLES = ['Reverse tuck end', 'Straight tuck end', 'Crash-lock bottom', 'Tray (open top)', 'Sleeve', 'Paper bag'];
+  const BOX_STYLES = ['Reverse tuck end', 'Straight tuck end', 'Crash-lock bottom', 'Tray (open top)', 'Pizza box (lid + tray)', 'Sleeve', 'Paper bag'];
   function dieSize(L, W, H, style) {
     L = +L || 0; W = +W || 0; H = +H || 0; style = style || 'Reverse tuck end';
     if (!(L > 0 && W > 0 && H > 0)) return null;
     const glue = 0.5, tuck = 0.5;
     let w, h;
     if (/crash/i.test(style)) { w = 2 * (L + W) + glue; h = H + W + tuck + 0.75 * W; }
+    else if (/pizza/i.test(style)) { w = L + 2 * H + 2; h = 2 * W + 3 * H + 2; }
     else if (/tray/i.test(style)) { w = L + 2 * H + 1; h = W + 2 * H; }
     else if (/sleeve/i.test(style)) { w = 2 * (W + H) + glue; h = L; }
     else if (/bag/i.test(style)) { w = 2 * (L + W) + 1; h = H + 0.75 * W + 1.5; }
@@ -95,7 +96,12 @@
   function parseSize(s) {
     s = String(s || '');
     const m = /(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?\s*(mm|cm|in|inch|")?/.exec(s);
-    if (!m) return null;
+    const rd = /(\d+(?:\.\d+)?)\s*(?:in|inch|")\s*round/i.exec(s);
+    if (!m && rd) return { w: +rd[1], h: +rd[1] };
+    if (!m) {   // named paper sizes with no numbers: A3, A4 landscape, A5, Legal…
+      const N = [[/\bA3\b/, 11.69, 16.54], [/\bA4\s+landscape/i, 11.69, 8.27], [/\bA4\b/, 8.27, 11.69], [/\bA5\b/, 5.83, 8.27], [/\bA6\b/, 4.13, 5.83], [/\blegal\b/i, 8.5, 14], [/\bletter\b/i, 8.5, 11]].find(([re]) => re.test(s));
+      return N ? { w: N[1], h: N[2] } : null;
+    }
     let w = +m[1], h = +m[2]; const u = (m[4] || (/mm/.test(s) ? 'mm' : 'in')).toLowerCase();
     if (u === 'mm') { w /= 25.4; h /= 25.4; } else if (u === 'cm') { w /= 2.54; h /= 2.54; }
     return w > 0 && h > 0 ? { w: r2(w), h: r2(h) } : null;
@@ -155,9 +161,14 @@
     const k = p?.key || '';
     let sz = parseSize(item?.size || specs.size) || parseSize(Object.values(specs).join(' '));
     const dims = /(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)\s*[×x]\s*(\d+(?:\.\d+)?)/.exec(item?.size || specs.size || '');
+    if (k === 'file-folder' && sz) {   // opened flat: front + spine + back, plus the pocket flap
+      const pocket = /with pocket/i.test(String(item?.size || specs.size || ''));
+      sz = { w: r2(2 * Math.min(sz.w, 9) + 0.5), h: r2(Math.max(sz.h, 12) + (pocket ? 4 : 0)) };
+      notes.push(`Folder opens to ${sz.w} × ${sz.h} in${pocket ? ' (with the pocket flap)' : ''}`);
+    }
     let box = null;
     if (/box|bag|carton/.test(k)) {   // L × W × H → the flat printed (die-line) size
-      const style = /bag/.test(k) ? 'Paper bag' : /tray|pizza|sweet|cake/i.test(specs.type || '') && /food/.test(k) ? 'Tray (open top)' : BOX_STYLES.find(st => String(specs.style || '').startsWith(st)) || 'Reverse tuck end';
+      const style = /bag/.test(k) ? 'Paper bag' : /food/.test(k) && /pizza/i.test(`${specs.size || ''} ${specs.type || ''}`) ? 'Pizza box (lid + tray)' : /tray|pizza|sweet|cake/i.test(specs.type || '') && /food/.test(k) ? 'Tray (open top)' : BOX_STYLES.find(st => String(specs.style || '').startsWith(st)) || 'Reverse tuck end';
       box = { L: dims ? +dims[1] : '', W: dims ? +dims[2] : '', H: dims ? +dims[3] : '', style };
       const d = dims ? dieSize(box.L, box.W, box.H, style) : null;
       sz = d;
@@ -235,12 +246,12 @@
   /** ৳ for one printing sheet: from the paper price list (that size, or the bigger sheet it is cut from), else by weight */
   function sheetPrice(paper, gsm, s, R) {
     const list = R.paper_sheets || [], fits = (row, w, h) => row.paper === paper && +row.gsm === +gsm && ((same(row.w, w) && same(row.h, h)) || (same(row.w, h) && same(row.h, w)));
-    const own = list.find(row => fits(row, s.w, s.h));
-    if (own) return { v: +own.price, how: `price list: ৳${+own.price} a sheet` };
+    const own = list.findIndex(row => fits(row, s.w, s.h));
+    if (own >= 0) return { v: +list[own].price, how: `price list: ৳${+list[own].price} a sheet`, row: own, rowSheet: s.name, cut: 1 };
     const parent = s.from && (R.sheets || []).find(x => x.name === s.from);
-    if (parent && +s.cut > 0) { const pr = list.find(row => fits(row, parent.w, parent.h)); if (pr) return { v: +pr.price / +s.cut, how: `${parent.name} ৳${+pr.price} ÷ ${s.cut}` }; }
-    const kg = +(R.paper_kg[paper] ?? R.paper_kg.Other ?? 150);
-    return { v: (s.w * 0.0254) * (s.h * 0.0254) * gsm / 1000 * kg, how: `by weight at ৳${kg}/kg — not in your paper price list`, est: true };
+    if (parent && +s.cut > 0) { const pi = list.findIndex(row => fits(row, parent.w, parent.h)); if (pi >= 0) return { v: +list[pi].price / +s.cut, how: `${parent.name} ৳${+list[pi].price} ÷ ${s.cut}`, row: pi, rowSheet: parent.name, cut: +s.cut }; }
+    const kgKey = paper in R.paper_kg ? paper : 'Other', kg = +(R.paper_kg[kgKey] ?? 150);
+    return { v: (s.w * 0.0254) * (s.h * 0.0254) * gsm / 1000 * kg, how: `by weight at ৳${kg}/kg — not in your paper price list`, est: true, kgKey };
   }
   /** impressions charged in blocks (100 → 1,000 · 1,200 → 2,000) */
   const roundRun = (n, R) => { const b = +R.print_round || 0; return b > 0 ? Math.ceil(n / b) * b : n; };
@@ -380,7 +391,7 @@
 
   /** the cost of a job. x = inputs (see fromProduct), R = rates (missing ones fall back to RATES) */
   function calc(x, R) {
-    R = { ...RATES, ...(R || {}) };
+    R = R && R.__full ? R : { ...RATES, ...(R || {}) };
     const qty = +x.qty || 0, lines = [], warn = [];
     if (!(qty > 0)) warn.push('Enter the quantity');
     const simple = /^M[789]$/.test(x.model || '') ? simpleCost(x, R) : null;
@@ -417,10 +428,50 @@
     const once = r2(lines.filter(l => l.once).reduce((s, l) => s + l.v, 0));
     return { ok, warn, model: x.model || 'M1', lines: lines.map(l => ({ ...l, v: r2(l.v) })), paper_estimated: lines.some(l => l.est), once, variable: r2(direct - once),
       parts: parts.map(p => ({ name: p.pt.name, sheet: p.pick ? { name: p.pick.s.name, w: p.pick.s.w, h: p.pick.s.h, ups: p.pick.ups, sheets: p.pick.total, run: p.pick.run, print: p.pick.net, plates: p.pick.plates, forms: p.pick.fm,
-        used: p.pick.L.used, layout: p.pick.L, gang: p.pick.share < 1 ? { slots: p.pick.slots, of: p.pick.ups } : null, work: p.pick.wm, alt: p.alt, paper_each: r2(p.pick.sp.v), paper_how: p.pick.sp.how, from: p.pick.s.from || '', cut: p.pick.s.cut || 0 } : null, options: p.options || [] })),
+        used: p.pick.L.used, layout: p.pick.L, gang: p.pick.share < 1 ? { slots: p.pick.slots, of: p.pick.ups } : null, work: p.pick.wm, alt: p.alt, paper_each: r2(p.pick.sp.v), paper_how: p.pick.sp.how, paper_row: p.pick.sp.row ?? null, paper_row_sheet: p.pick.sp.rowSheet || '', paper_kg_key: p.pick.sp.kgKey || '', plate: p.pick.s.plate, paper: p.pt.paper, gsm: +p.pt.gsm || 0, from: p.pick.s.from || '', cut: p.pick.s.cut || 0 } : null, options: p.options || [] })),
       direct, overhead_pct: +ohp || 0, overhead, cost, cost_unit: qty ? r2(cost / qty) : 0, margin_pct: +mgp || 0, price_unit: price, total: r2(price * qty), profit: r2(price * qty - cost) };
   }
   /** the same job at other quantities: one-time costs stay, the rest grows — shows why more pieces cost less each */
   function ladder(x, R, qtys) { return qtys.filter(q => q > 0).map(q => { const r = calc({ ...x, qty: q }, R); return { qty: q, cost: r.cost, cost_unit: r.cost_unit, price_unit: r.price_unit, total: r.total, once: r.once }; }); }
-  return { RATES, MODELS, modelOf, charged, ladder, BOX_STYLES, dieSize, sheetPrice, parseSize, parsePaper, fromProduct, calc, layout, mkPart };
+  /**
+   * The rates this job actually uses — so they can be shown, checked and changed before (and while) it is worked out.
+   * → [{ path: ['plate', 'Demy Plate'] | ['print_per_1000'] | ['paper_sheets', 3, 'price'], label, unit, v, note }]
+   */
+  const SCALAR = { print_per_1000: ['Printing per 1,000 impressions, a plate', '৳'], print_min: ['Smallest run charged, a plate', 'imp.'], print_round: ['Then round up to every', 'imp.'],
+    make_ready: ['Make-ready sheets a plate', 'sheets'], wastage_pct: ['Spoilage', '%'], gang_run: ['Gang run: sheets in one shared run', 'sheets'], min_per_plate: ['Smallest charge a plate', '৳'], spot_uv_setup: ['Spot UV screen (once)', '৳'] };
+  const GROUP = { lam_sqft: ['Lamination', '৳ / sq ft'], per_1000_sheets: ['', '৳ / 1,000'], per_job: ['', '৳ once'], per_unit: ['', '৳ each'], board_sqm: ['Board', '৳ / m²'], area_rates: ['', '৳'], items_blank: ['', '৳ each'], item_rates: ['', '৳'], lam_sheet: ['Lamination', '৳ a sheet'], svc_rates: ['', '৳'] };
+  const JOBKEY = { die_making: 'Die making', foil_block: 'Foil / emboss block' };
+  function usedRates(x, R) {
+    R = { ...RATES, ...(R || {}) };
+    const seen = new Map(), SKIP = new Set(['sheets', 'paper_sheets', 'bleed', 'gripper', 'plate', 'paper_kg', 'overhead_pct', 'margin_pct', 'work_turn']);
+    const spy = { __full: true };
+    for (const [k, v] of Object.entries(R)) {
+      if (SKIP.has(k) || v == null || typeof v === 'function') { spy[k] = v; continue; }
+      if (typeof v === 'object' && !Array.isArray(v)) spy[k] = new Proxy(v, { get(t, key) { if (typeof key === 'string' && Object.prototype.hasOwnProperty.call(t, key)) seen.set(k + '|' + key, [k, key]); return t[key]; } });
+      else Object.defineProperty(spy, k, { enumerable: true, get() { seen.set(k, [k]); return v; } });
+    }
+    const r = calc(x, spy), out = [], put = (path, label, unit, v, note) => { if (!out.some(o => o.path.join('|') === path.join('|'))) out.push({ path, label, unit, v: +v || 0, note: note || '' }); };
+    // paper and plate of the sheets actually chosen
+    (r.parts || []).forEach(p => {
+      const S = p.sheet; if (!S) return;
+      if (S.paper_row != null) put(['paper_sheets', S.paper_row, 'price'], `Paper: ${S.paper} ${S.gsm} GSM — one ${S.paper_row_sheet} sheet`, '৳ a sheet', R.paper_sheets[S.paper_row].price, S.cut > 1 && S.paper_row_sheet !== S.name ? `cut into ${S.cut} ${S.name} sheets` : '');
+      else if (S.paper_kg_key) put(['paper_kg', S.paper_kg_key], `Paper: ${S.paper} — by weight (no sheet price yet)`, '৳ / kg', R.paper_kg[S.paper_kg_key]);
+      if (S.plates) put(['plate', S.plate], `CTP plate: ${S.plate} (once)`, '৳ each', R.plate[S.plate]);
+    });
+    for (const [, path] of seen) {
+      const [k, key] = path;
+      if (key == null) { if (!SCALAR[k] || ((k === 'min_per_plate' || k === 'gang_run') && !(+R[k] > 0 && (k !== 'gang_run' || r.parts.some(p => p.sheet?.gang))))) continue; put(path, SCALAR[k][0], SCALAR[k][1], R[k]); continue; }
+      const g = GROUP[k]; if (!g) continue;
+      const name = k === 'per_1000_sheets' ? `${FIN_LABEL[key] || key} per 1,000` : k === 'per_job' ? `${JOBKEY[key] || key} (once)` : g[0] ? `${g[0]}: ${key}` : key;
+      put(path, name, g[1], R[k][key]);
+    }
+    const order = p => ['paper_sheets', 'paper_kg', 'plate', 'print_per_1000', 'print_min', 'print_round', 'make_ready', 'wastage_pct'].indexOf(p[0]);
+    return out.sort((a, b) => (order(a.path) < 0 ? 99 : order(a.path)) - (order(b.path) < 0 ? 99 : order(b.path)));
+  }
+  /** writes one rate into a rates object (deep), e.g. setRate(R, ['plate', 'Demy Plate'], 480) */
+  function setRate(R, path, v) {
+    let o = R; for (let i = 0; i < path.length - 1; i++) { const k = path[i]; o[k] = Array.isArray(o[k]) ? o[k].slice() : { ...(o[k] || {}) }; o = o[k]; }
+    if (path[0] === 'paper_sheets') o = o; o[path[path.length - 1]] = +v || 0; return R;
+  }
+  return { RATES, MODELS, usedRates, setRate, modelOf, charged, ladder, BOX_STYLES, dieSize, sheetPrice, parseSize, parsePaper, fromProduct, calc, layout, mkPart };
 });

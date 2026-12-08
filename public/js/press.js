@@ -219,6 +219,7 @@ App.pages['press-orders'] = {
     };
     const add = async (p, job) => { const it = await PB.open({ ps, product: p, item: job || null, asNew: !!job, customer: cust, addLabel: 'Add to order' }); if (it) { items.push(it); draw(); } };
     const tot = () => { $('#otot', v).textContent = tk(items.reduce((s, it) => s + (+it.qty || 0) * (+it.unit_price || 0), 0)); };
+    PB.bindPrices($('#oitems', v), items, () => tot());
     $('#oitems', v).addEventListener('input', e => {
       const box = e.target.closest('[data-i]'); if (!box) return; const it = items[+box.dataset.i];
       if (e.target.dataset.k) {
@@ -277,6 +278,7 @@ App.pages['press-orders'] = {
     };
     const drawM = () => { $('#ml', v).innerHTML = mats.length ? mats.map((m, i) => `<div class="form f2" style="margin-bottom:6px" data-m="${i}">${field('Material', `<select data-k="item_id"><option value="">—</option>${store.filter(s => s.active).map(s => opt(s.id, `${s.name} (${qn(s.balance)} ${s.unit})`, m.item_id)).join('')}</select>`)}
         ${field('Qty', `<span class="row"><input type="number" min="0" step="any" data-k="qty" value="${esc(m.qty || '')}"><button class="btn xs ghost" data-mrm="${i}" style="color:var(--danger)">✕</button></span>`)}</div>`).join('') : '<div class="empty">No material taken from store</div>'; };
+    PB.bindPrices($('#ql', v), lines, () => tot());
     $('#ql', v).addEventListener('click', async e => {
       const b = e.target.closest('[data-rm]'), ed = e.target.closest('[data-ed]');
       if (b) { lines.splice(+b.dataset.rm, 1); drawL(); }
@@ -1068,6 +1070,7 @@ App.pages['press-quotes'] = {
       sum();
     };
     const add = async (p, job) => { const it = await PB.open({ ps, product: p, item: job || null, asNew: !!job, customer: cust, quote: true, addLabel: 'Add to quotation' }); if (it) { items.push(it); draw(); } };
+    PB.bindPrices($('#qitems', v), items, () => sum());
     $('#qitems', v).addEventListener('input', e => { const box = e.target.closest('[data-i]'); if (box && e.target.dataset.c) { const it = items[+box.dataset.i]; it.est_cost = { ...(it.est_cost || {}), [e.target.dataset.c]: e.target.value }; } });
     $('[name=discount]', v).oninput = sum;
     $('#qitems', v).addEventListener('click', async e => {

@@ -24,12 +24,40 @@ const PC = {
   FIN: [['cutting', 'Cutting'], ['folding', 'Folding'], ['creasing', 'Creasing'], ['die_cut', 'Die cutting'], ['numbering', 'Numbering'], ['perforation', 'Perforation'], ['pasting', 'Pasting'], ['drilling', 'Hole drilling']],
 
   /** modal version — resolves to the chosen selling price per unit (or null) */
-  open({ ps, p, specs, qty, item, unit }) {
+  async open({ ps, p, specs, qty, item, unit, price }) {
+    const ok = await PC.confirm({ ps, p, specs, qty, item, unit, price });
+    if (!ok) return null;
     return new Promise(res => {
       let done = false;
       const m = modal({ title: `🧮 Cost & price — ${p?.name || item?.product || 'job'}`, size: 'xwide pb-modal', body: '<div id="pcx"></div>' });
       const _c = m.close; m.close = () => { _c(); if (!done) res(null); }; $('.x', m.root).onclick = m.close;
-      PC.render($('#pcx', m.el), { ps, p, specs, qty, item, unit, useLabel: 'Use this price', onUse: v => { done = true; _c(); res(v); } });
+      PC.render($('#pcx', m.el), { ps, p, specs, qty, item, unit, rates: ok.rates, price: ok.price, useLabel: 'Use this price', onUse: v => { done = true; _c(); res(v); } });
+    });
+  },
+
+  /** step 1: show the prices this job will be worked out with — the user checks or changes them, then confirms */
+  confirm({ ps, p, specs, qty, item, unit, price }) {
+    const R = PC.rates(ps);
+    const x = { ...PCOST.fromProduct(p, specs, qty, item), overhead_pct: R.overhead_pct, margin_pct: R.margin_pct };
+    const used = PCOST.usedRates(x, R), u1 = (unit || p?.unit || 'pcs').replace(/s$/, '');
+    const list = p ? PCAT.priceOf(p, specs || {}, qty) : 0, start = +price > 0 ? +price : list;
+    return new Promise(res => {
+      let done = false;
+      const m = modal({ title: `Prices for this job — check & change`, size: 'wide', body: `
+        <div class="sub">${esc(p?.name || item?.product || 'Job')} · ${qn(qty)} ${esc(unit || p?.unit || 'pcs')} — <span class="bn">এই দামগুলো দিয়ে হিসাব হবে। দরকার হলে বদলে নিন, তারপর Calculate চাপুন।</span></div>
+        <div class="pc-ur mt">${used.map((u, i) => `<label><span>${esc(u.label)}${u.note ? `<small>${esc(u.note)}</small>` : ''}</span><input type="number" min="0" step="any" data-cr="${i}" value="${u.v}"><small>${esc(u.unit)}</small></label>`).join('') || '<div class="sub">This product has no rates to check.</div>'}
+          <label class="pc-urs"><span>Profit on cost</span><input type="number" min="0" step="any" id="pccm" value="${R.margin_pct}"><small>%</small></label>
+          <label class="pc-urs"><span>Selling price per ${esc(u1)} <small>${list > 0 ? `price list ${tk(list)} — ` : ''}leave empty to use cost + profit %</small></span><input type="number" min="0" step="any" id="pccp" value="${start > 0 ? start : ''}"><small>৳</small></label></div>
+        ${can('settings', 'press.settings') ? `<label class="mt" style="display:flex;gap:8px;align-items:flex-start;flex-wrap:nowrap"><input type="checkbox" id="pccs" style="margin-top:4px;flex:0 0 auto"> <span>Also save the changed rates as my standard rates <small class="sub">(otherwise for this job only)</small></span></label>` : ''}
+        <div class="row mt" style="justify-content:flex-end;gap:8px"><button class="btn ghost" id="pccx">Cancel</button><button class="btn green" id="pccok">${ICON.check} Calculate with these</button></div>` });
+      const _c = m.close; m.close = () => { _c(); if (!done) res(null); }; $('.x', m.root).onclick = m.close;
+      $('#pccx', m.el).onclick = m.close;
+      $('#pccok', m.el).onclick = async () => {
+        $$('[data-cr]', m.el).forEach(inp => PCOST.setRate(R, used[+inp.dataset.cr].path, inp.value));
+        R.margin_pct = +$('#pccm', m.el).value || 0;
+        if ($('#pccs', m.el)?.checked) { try { const rr = await PUT('/api/press/settings', { cost_rates: { ...R } }); ps.cost_rates = rr.cost_rates; PS = null; toast('Rates saved', 'Used for every cost calculation from now'); } catch (e) { toast('Could not save rates', e.message, 'err'); } }
+        const pr = $('#pccp', m.el).value; done = true; _c(); res({ rates: R, price: pr === '' ? null : +pr });
+      };
     });
   },
 
@@ -47,8 +75,9 @@ const PC = {
   },
 
   /** the calculator itself, drawn into el */
-  render(el, { ps, p, specs, qty, item, unit, useLabel, onUse }) {
-    const R = PC.rates(ps);
+  render(el, { ps, p, specs, qty, item, unit, useLabel, onUse, rates, price }) {
+    const R = rates || PC.rates(ps);
+    let sell = +price > 0 ? +price : null;   // the agreed selling price (from the quotation / popup); null = cost + profit %
     const x = { ...PCOST.fromProduct(p, specs, qty, item), overhead_pct: R.overhead_pct, margin_pct: R.margin_pct };
     const u = unit || p?.unit || item?.unit || 'pcs', u1 = u.replace(/s$/, '');
     const list = p ? PCAT.priceOf(p, specs || {}, qty) : 0;
@@ -106,7 +135,9 @@ const PC = {
       </div><div class="pc-dia" data-dia="${i}"></div></div></div>`;
     const drawParts = () => { const b = $('#pcparts', el); if (b) b.innerHTML = x.parts.map(partHTML).join(''); };
     const out = () => {
+      const fa = document.activeElement, fkey = fa && el.contains(fa) ? (fa.id ? '#' + fa.id : fa.dataset.urp != null ? `[data-urp="${fa.dataset.urp}"]` : null) : null, fpos = fkey && fa.selectionStart;
       const r = PCOST.calc(x, R); last = r;
+      const used = PCOST.usedRates(x, R);
       r.parts.forEach((rp, i) => {
         const d = $(`[data-dia="${i}"]`, el); if (!d) return;
         const S = rp.sheet;
@@ -120,13 +151,20 @@ const PC = {
       const q0 = +x.qty || 0, qs = [...new Set([...(p?.qtys || []), q0].filter(q => q > 0))].sort((a, b) => a - b), at = qs.indexOf(q0);
       const ladder = q0 ? PCOST.ladder(x, R, (qs.length >= 3 ? qs.slice(Math.max(0, Math.min(at - 1, qs.length - 4)), Math.max(0, Math.min(at - 1, qs.length - 4)) + 4) : [q0, q0 * 2, q0 * 5])) : [];
       const alone = x.parts?.some(pt => pt.gang) ? PCOST.calc({ ...x, parts: x.parts.map(pt => ({ ...pt, gang: false })) }, R) : null;
-      $('#pcmini', el).innerHTML = `<div><small>Cost per ${esc(u1)}</small><b>${tk(r.cost_unit)}</b></div><div class="sell"><small>Sell at</small><b>${tk(r.price_unit)}</b></div><button type="button" class="btn sm" id="pcsee">See ↓</button>`;
+      const eff = sell != null ? sell : r.price_unit, effProfit = r2((eff - r.cost_unit) * (+x.qty || 0)), effPct = r.cost_unit > 0 ? Math.round((eff / r.cost_unit - 1) * 100) : 0;
+      $('#pcmini', el).innerHTML = `<div><small>Cost per ${esc(u1)}</small><b>${tk(r.cost_unit)}</b></div><div class="sell"><small>Sell at</small><b>${tk(eff)}</b></div><button type="button" class="btn sm" id="pcsee">See ↓</button>`;
       $('#pcsee', el).onclick = () => $('#pcout', el).scrollIntoView({ behavior: 'smooth', block: 'start' });
       $('#pcout', el).innerHTML = `<div class="pc-card">
         ${r.warn.length ? `<div class="note">${r.warn.map(esc).join('<br>')}</div>` : ''}
         <div class="pc-big"><div><small>Cost per ${esc(u1)}</small><b>${tk(r.cost_unit)}</b><span>total cost ${tk(r.cost)}</span></div>
-          <div class="sell"><small>Sell at (per ${esc(u1)})</small><b>${tk(r.price_unit)}</b><span>${tk(r.total)} · profit ${tk(r.profit)}</span></div></div>
-        <div class="pc-margin"><span>Profit</span>${[10, 15, 20, 25, 30, 40].map(v => `<button type="button" class="chip ${+x.margin_pct === v ? 'on' : ''}" data-mg="${v}">${v}%</button>`).join('')}<input type="number" min="0" step="any" id="pcmg" value="${x.margin_pct}" title="profit %">%</div>
+          <div class="sell ${eff < r.cost_unit ? 'bad' : ''}"><small>Selling price per ${esc(u1)} <span class="sub">— change it here</span></small>
+            <div class="pc-sellin"><span>৳</span><input type="number" min="0" step="any" id="pcsell" value="${eff ? r2(eff) : ''}"></div>
+            <span>${tk(r2(eff * (+x.qty || 0)))} · profit ${tk(effProfit)} (${effPct}%)</span></div></div>
+        ${sell != null ? `<div class="pc-list">Your price ${tk(sell)} is used. Cost + ${x.margin_pct}% would be ${tk(r.price_unit)} — <button type="button" class="chip" id="pcauto">use ${tk(r.price_unit)}</button></div>` : ''}
+        <div class="pc-margin"><span>Profit</span>${[10, 15, 20, 25, 30, 40].map(v => `<button type="button" class="chip ${sell == null && +x.margin_pct === v ? 'on' : ''}" data-mg="${v}">${v}%</button>`).join('')}<input type="number" min="0" step="any" id="pcmg" value="${x.margin_pct}" title="profit %">%</div>
+        <details class="pc-used" ${PC._usedOpen === false ? '' : 'open'}><summary>Rates used in this job <small>এই কাজে যে দামগুলো ধরা হয়েছে — এখানেই বদলান</small></summary>
+          <div class="pc-ur">${used.map((u, i) => `<label><span>${esc(u.label)}${u.note ? `<small>${esc(u.note)}</small>` : ''}</span><input type="number" min="0" step="any" data-urp="${i}" value="${u.v}"><small>${esc(u.unit)}</small></label>`).join('')}</div>
+          ${can('settings', 'press.settings') ? `<div class="row mt" style="gap:8px;align-items:center"><button type="button" class="btn sm ghost" id="pcusave">${ICON.check} Save these as my standard rates</button><span class="sub small">otherwise the change is for this job only</span></div>` : ''}</details>
         <div class="pc-lines">
           <div class="pc-sh once">① One-time — the same for 100 or 10,000 <small>একবারের খরচ</small><b>${tk(r.once)}</b></div>
           ${r.lines.filter(l => l.once).map(l => `<div class="pc-l"><span>${esc(l.label)}</span><span>${tk(l.v)}</span></div>`).join('') || '<div class="pc-l sub"><span>none</span><span></span></div>'}
@@ -138,18 +176,28 @@ const PC = {
           <table><tr><th>Quantity</th><th class="n">Cost / ${esc(u1)}</th><th class="n">Sell / ${esc(u1)}</th><th class="n">Total</th></tr>${ladder.map(l => `<tr class="${l.qty === +x.qty ? 'on' : ''}" data-lq="${l.qty}"><td>${qn(l.qty)}</td><td class="n">${tk(l.cost_unit)}</td><td class="n"><b>${tk(l.price_unit)}</b></td><td class="n">${tk(l.total)}</td></tr>`).join('')}</table></div>` : ''}
         ${alone ? `<div class="pc-list">Printed alone (own plates, not ganged): cost ${tk(alone.cost_unit)} / ${esc(u1)}, sell ${tk(alone.price_unit)}</div>` : ''}
         ${list > 0 ? `<div class="pc-list ${loss ? 'bad' : ''}">Price list says <b>${tk(list)}</b> per ${esc(u1)} — ${loss ? `<b>below cost by ${tk(r.cost_unit - list)}</b>. Check the price or the job.` : `profit ${tk(list - r.cost_unit)} per ${esc(u1)} (${Math.round((list / r.cost_unit - 1) * 100)}%)`}</div>` : ''}
-        <div class="pc-acts">${onUse ? `<button class="btn green big" id="pcuse" ${r.price_unit > 0 ? '' : 'disabled'}>${ICON.check} ${esc(useLabel)} ${tk(r.price_unit)}</button>` : ''}
-          ${!onUse && p ? `<button class="btn big" id="pcquote" ${r.price_unit > 0 ? '' : 'disabled'}>${ICON.doc} Make quotation at ${tk(r.price_unit)}</button>` : ''}
+        <div class="pc-acts">${onUse ? `<button class="btn green big" id="pcuse" ${eff > 0 ? '' : 'disabled'}>${ICON.check} ${esc(useLabel)} ${tk(eff)}</button>` : ''}
+          ${!onUse && p ? `<button class="btn big" id="pcquote" ${eff > 0 ? '' : 'disabled'}>${ICON.doc} Make quotation at ${tk(eff)}</button>` : ''}
           <button class="btn ghost" id="pcprint">${ICON.print} Print cost sheet</button></div></div>`;
-      $('#pcmg', el).oninput = e => { x.margin_pct = +e.target.value || 0; out(); };
+      $('#pcmg', el).oninput = e => { x.margin_pct = +e.target.value || 0; sell = null; out(); };
+      $('#pcsell', el).oninput = e => { sell = e.target.value === '' ? null : +e.target.value; out(); };
+      if ($('#pcauto', el)) $('#pcauto', el).onclick = () => { sell = null; out(); };
+      $('.pc-used', el).ontoggle = e => { PC._usedOpen = e.target.open; };
+      $$('[data-urp]', el).forEach(inp => inp.oninput = () => {
+        // keep the sheet that was chosen, so changing its price does not jump to another sheet under the cursor
+        let locked = false; x.parts.forEach((pt, i) => { const S = last.parts[i]?.sheet; if (S && !pt.sheet && !+pt.sheet_w) { pt.sheet = S.name; locked = true; } });
+        PCOST.setRate(R, used[+inp.dataset.urp].path, inp.value); if (locked) drawParts(); out();
+      });
+      if ($('#pcusave', el)) $('#pcusave', el).onclick = () => busy($('#pcusave', el), async () => { const rr = await PUT('/api/press/settings', { cost_rates: { ...R } }); ps.cost_rates = rr.cost_rates; PS = null; toast('Rates saved', 'Used for every cost calculation from now'); });
+      if (fkey) { const f = $(fkey, el); if (f) { f.focus(); try { f.setSelectionRange(fpos, fpos); } catch { /* number inputs */ } } }
       $('#pcoh', el).onchange = e => { x.overhead_pct = +e.target.value || 0; out(); };
-      if ($('#pcuse', el)) $('#pcuse', el).onclick = () => onUse({ price: r.price_unit, est_cost: PC.est(r), cost: r.cost });
+      if ($('#pcuse', el)) $('#pcuse', el).onclick = () => onUse({ price: r2(eff), est_cost: PC.est(r), cost: r.cost });
       if ($('#pcquote', el)) $('#pcquote', el).onclick = () => {
-        const it = { ...PB.itemFrom(p, specs || PCAT.defaults(p), x.qty), unit_price: r.price_unit, est_cost: PC.est(r) };
+        const it = { ...PB.itemFrom(p, specs || PCAT.defaults(p), x.qty), unit_price: r2(eff), est_cost: PC.est(r) };
         App.pages['press-quotes'].prefill = { customer: null, items: [it] }; App.go('press-quotes/new');
       };
       $('#pcprint', el).onclick = () => printHTML(PC.sheet(p, item, x, r, u1), { size: 'A4' });
-      $$('[data-mg]', el).forEach(b => b.onclick = () => { x.margin_pct = +b.dataset.mg; out(); });
+      $$('[data-mg]', el).forEach(b => b.onclick = () => { x.margin_pct = +b.dataset.mg; sell = null; out(); });
       $$('[data-lq]', el).forEach(b => b.onclick = () => { x.qty = +b.dataset.lq; $('[data-q]', el).value = x.qty; out(); });
     };
     const NUM = ['w', 'h', 'gsm', 'spu', 'forms', 'cf', 'cb', 'lam_sides', 'sheet_w', 'sheet_h'];
@@ -320,7 +368,9 @@ App.pages['press-costing'] = {
       if (!it) return;
       const pp = it.catalog_key ? PB.find(ps, it.catalog_key) : null;
       $('#pcpick', v).innerHTML = `<div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><div class="row" style="gap:10px"><span style="font-size:30px">${esc(pp?.icon || '📦')}</span><div><b>${esc(it.product)}</b><div class="sub">${esc(PB.summary(it))}</div></div></div><button class="btn ghost" onclick="App.refresh()">← Another job</button></div>`;
-      PC.render($('#pcmain', v), { ps, p: pp, specs: it.specs, qty: it.qty, item: it, unit: it.unit });
+      const ok = await PC.confirm({ ps, p: pp, specs: it.specs, qty: it.qty, item: it, unit: it.unit, price: it.unit_price });
+      if (!ok) { App.refresh(); return; }
+      PC.render($('#pcmain', v), { ps, p: pp, specs: it.specs, qty: it.qty, item: it, unit: it.unit, rates: ok.rates, price: ok.price });
     });
   },
 };

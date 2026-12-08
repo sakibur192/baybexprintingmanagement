@@ -122,10 +122,13 @@ const PB = {
       if (costMode) {   // the cost page: show the same estimate the calculator will show, not the price-list total
         const r = p && typeof PC !== 'undefined' ? PC.quick(ps, p, specs, +qty || 0) : null, u1 = unit.replace(/s$/, '');
         $('#pbtot', el).textContent = r && r.cost > 0 ? `Cost ≈ ${tk(r.cost_unit)} / ${u1}` : '';
-        $('#pbsum', el).textContent = r && r.cost > 0 ? `${qn(+qty || 0)} ${unit} · total cost ≈ ${tk(r.cost)} · sell ≈ ${tk(r.price_unit)} / ${u1}` : 'Choose size, paper and quantity';
+        const sp = +price > 0 ? +price : r?.price_unit || 0;
+        $('#pbsum', el).textContent = r && r.cost > 0 ? `${qn(+qty || 0)} ${unit} · total cost ≈ ${tk(r.cost)} · selling price ${tk(sp)} / ${u1}${r.cost_unit > 0 ? ` (profit ${Math.round((sp / r.cost_unit - 1) * 100)}%)` : ''}` : 'Choose size, paper and quantity';
         return;
       }
-      const t = (+qty || 0) * (+price || 0); $('#pbtot', el).textContent = tk(t); $('#pbsum', el).textContent = `${qn(+qty || 0)} ${unit} × ${tk(+price || 0)}`;
+      const t = (+qty || 0) * (+price || 0); $('#pbtot', el).textContent = tk(t);
+      const rc = p && typeof PC !== 'undefined' && can('press.costing') ? PC.quick(ps, p, specs, +qty || 0) : null;
+      $('#pbsum', el).textContent = `${qn(+qty || 0)} ${unit} × ${tk(+price || 0)}${rc && rc.cost_unit > 0 ? ` · cost ≈ ${tk(rc.cost_unit)} / ${unit.replace(/s$/, '')} (profit ${Math.round(((+price || 0) / rc.cost_unit - 1) * 100)}%)` : ''}`;
     };
     const drawAlts = () => { const b = $('#pbalts', el); if (!b) return;
       b.innerHTML = alts.map((a, i) => `<div class="pb-alt" data-ai="${i}"><input type="number" min="1" class="inp" data-ak="qty" value="${esc(a.qty)}" placeholder="qty"><span>${esc(unit)} × ৳</span><input type="number" min="0" step="any" class="inp" data-ak="unit_price" value="${esc(a.unit_price)}" placeholder="price"><b>${tk((+a.qty || 0) * (+a.unit_price || 0))}</b><button type="button" class="btn xs ghost" data-ax="${i}">✕</button></div>`).join(''); };
@@ -162,7 +165,7 @@ const PB = {
       if (e.target.closest('.pb-back')) back();
       if (e.target.closest('#pbcalc')) {
         const fi = p ? null : { ...free, qty: +qty };
-        PC.open({ ps, p, specs: p ? specs : {}, qty: +qty, item: p ? PCAT.toItem(p, specs) : fi, unit }).then(v => { if (v) { price = v.price; estCost = v.est_cost; priceTouched = true; $('#pbp', el).value = v.price; drawHints(); } });
+        PC.open({ ps, p, specs: p ? specs : {}, qty: +qty, item: p ? PCAT.toItem(p, specs) : fi, unit, price: +price || null }).then(v => { if (v) { price = v.price; estCost = v.est_cost; priceTouched = true; $('#pbp', el).value = v.price; drawHints(); } });
       }
       const aq = e.target.closest('[data-aq]'), ax = e.target.closest('[data-ax]');
       if (aq) { const q2 = +aq.dataset.aq || ''; alts.push({ qty: q2, unit_price: p && q2 ? PCAT.priceOf(p, specs, q2) || '' : '' }); drawAlts(); const ins = $$('#pbalts [data-ak="' + (q2 ? 'unit_price' : 'qty') + '"]', el); ins[ins.length - 1]?.focus(); }
@@ -199,11 +202,21 @@ const PB = {
 
   /** one line in the order / quotation as a tidy card */
   summary: it => [it.size, it.paper && `${it.paper}${it.gsm ? ' ' + it.gsm + ' GSM' : ''}`, it.colour, it.sides, it.finishing, it.description].filter(Boolean).join(' · '),
+  /** lets the price on each item card be changed right there; keeps the card total and the page total up to date */
+  bindPrices(box, items, onChange) {
+    box.addEventListener('input', e => {
+      const t = e.target; if (t.dataset.up == null) return;
+      const it = items[+t.dataset.up]; if (!it) return;
+      it.unit_price = t.value === '' ? 0 : +t.value;
+      const tot = t.closest('.pbc')?.querySelector('.pbc-r > b'); if (tot) tot.textContent = tk((+it.qty || 0) * (+it.unit_price || 0));
+      onChange && onChange();
+    });
+  },
   card(it, i, { ps, extra = '', canRemove = true } = {}) {
     const p = it.catalog_key ? PB.find(ps, it.catalog_key) : PB.byName(ps, it.product);
     return `<div class="pbc" data-i="${i}"><div class="pbc-row"><span class="pbc-ic">${esc(p?.icon || '📦')}</span>
       <div class="pbc-main"><b>${esc(it.product || 'Product')}</b><div class="sub">${esc(PB.summary(it)) || '—'}</div>
-        <div class="pbc-q">${qn(+it.qty || 0)} ${esc(it.unit || 'pcs')} × ${tk(+it.unit_price || 0)}${(it.alts || []).length ? ` <span class="pbc-alts">also ${it.alts.map(a => `${qn(a.qty)} × ${tk(a.unit_price)}`).join(' · ')}</span>` : ''}${it.design_required === false ? ' · <span class="tag gray">no design</span>' : it.design_source === 'customer' ? ' · <span class="tag gray">customer design</span>' : ''}</div></div>
+        <div class="pbc-q">${qn(+it.qty || 0)} ${esc(it.unit || 'pcs')} × <span class="pbc-up"><span>৳</span><input type="number" min="0" step="any" data-up="${i}" value="${+it.unit_price || ''}" title="Price per ${esc((it.unit || 'pcs').replace(/s$/, ''))} — change it here"></span>${(it.alts || []).length ? ` <span class="pbc-alts">also ${it.alts.map(a => `${qn(a.qty)} × ${tk(a.unit_price)}`).join(' · ')}</span>` : ''}${it.design_required === false ? ' · <span class="tag gray">no design</span>' : it.design_source === 'customer' ? ' · <span class="tag gray">customer design</span>' : ''}</div></div>
       <div class="pbc-r"><b>${tk((+it.qty || 0) * (+it.unit_price || 0))}</b><div class="row" style="gap:4px;justify-content:flex-end"><button type="button" class="btn xs ghost" data-ed="${i}">Edit</button>${canRemove ? `<button type="button" class="btn xs ghost" data-rm="${i}" style="color:var(--danger)" title="Remove">✕</button>` : ''}</div></div></div>${extra}</div>`;
   },
 };
